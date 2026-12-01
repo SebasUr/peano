@@ -17,7 +17,9 @@ ExaGRyPESources = \
   euler/EulerKernels.cpp \
   euler/initialvalues/InitialValues.cpp \
   horizons/HorizonSearch.cpp \
+  horizons/HorizonTracker.cpp \
   horizons/Punctures.cpp \
+  horizons/RegionBuffer.cpp \
   horizons/tests/HorizonSearchTest.cpp \
   horizons/tests/PuncturesTest.cpp \
   initialvalues/ApplyTwoPunctures.cpp \
