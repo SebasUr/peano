@@ -17,6 +17,10 @@ ExaGRyPESources = \
   ccz4/tests/GammaDriverTest.cpp \
   euler/EulerKernels.cpp \
   euler/initialvalues/InitialValues.cpp \
+  horizons/HorizonSearch.cpp \
+  horizons/Punctures.cpp \
+  horizons/tests/HorizonSearchTest.cpp \
+  horizons/tests/PuncturesTest.cpp \
   initialvalues/ApplyTwoPunctures.cpp \
   initialvalues/InitialValues.cpp \
   scalarfield/ScalarFieldKernels.cpp
