@@ -310,17 +310,45 @@ void InterpolateToSurfaceNearestNeighbour(
   InterpolatedSurface& interpolatedSurface
 );
 
+struct ShellGridOptions {
+  /** At least four samples are required by cubic radial interpolation. */
+  std::size_t radialPointCount = 9;
+  /** When a bound is omitted, use (1-margin)*min(h) or (1+margin)*max(h). */
+  double relativeMargin = 0.25;
+  std::optional<double> innerRadius;
+  std::optional<double> outerRadius;
+};
+
 /**
- * Interpolate the Cartesian grid data to a shell-like subdomain around the current AH guess.
+ * Build a uniform, angular-major shell with an existing Cartesian interpolator.
+ * Explicit angularSamples, if provided, determine ray order; otherwise rays
+ * follow ahGuess. All guess radii must lie inside the configured bounds.
+ * The output is replaced only on success. The caller owns cache invalidation.
  */
+void InterpolateFromCartesianToShell(
+  const CartesianPointInterpolator& interpolator,
+  const AHGuess& ahGuess,
+  const ReferencePoint& referencePoint,
+  InterpolatedShell& interpolatedShell,
+  std::span<const AngularSample> angularSamples = {},
+  const ShellGridOptions& options = {}
+);
+
+/** Compatibility overload: builds a temporary default Cartesian interpolator. */
 void InterpolateFromCartesianToShell(const GridData& gridData,
                                      const AHGuess& ahGuess,
                                      const ReferencePoint& referencePoint,
                                      InterpolatedShell& interpolatedShell,
-                                     std::span<const AngularSample> angularSamples = {});
+                                     std::span<const AngularSample> angularSamples = {},
+                                     const ShellGridOptions& options = {});
 
 /**
- * Interpolate the shell data to the apparent-horizon surface defined by the current AH guess.
+ * Cubic four-point Lagrange interpolation on each ray. Guess angles must match
+ * shell ray order and radii must lie within its bounds; no extrapolation.
+ * Cartesian metric derivatives are interpolated as fields, not reconstructed
+ * from radial derivatives. Shape normals and derivatives are not populated.
+ * The result has no single Cartesian interpolation diagnostics record.
+ * Output is replaced only on success.
  */
 void InterpolateFromShellToSurface(const InterpolatedShell& interpolatedShell,
                                    const AHGuess& ahGuess,

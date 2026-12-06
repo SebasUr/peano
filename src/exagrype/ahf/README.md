@@ -30,6 +30,44 @@ vanishes smoothly at the boundary. It requires a finite positive
 for the requested `polynomialDegree`. The fixed-count method remains unchanged
 and is still the default weighted-polynomial behaviour.
 
+## Shell interpolation API
+
+The shell interpolation primitives are available independently of the horizon
+solver. `InterpolateFromCartesianToShell` builds a uniform radial grid for each
+angular sample using a reusable `CartesianPointInterpolator`;
+`InterpolateFromShellToSurface` evaluates its physical fields at a trial
+surface using four-point cubic Lagrange interpolation along each ray. For example:
+
+```cpp
+CartesianPointInterpolator cartesian(gridData, cartesianOptions);
+InterpolatedShell shell;
+ShellGridOptions shellOptions;
+shellOptions.radialPointCount = 9;  // at least 4
+shellOptions.innerRadius = 0.6;
+shellOptions.outerRadius = 1.4;
+InterpolateFromCartesianToShell(cartesian, initialGuess, referencePoint,
+                               shell, {}, shellOptions);
+InterpolatedSurface surface;
+InterpolateFromShellToSurface(shell, trialGuess, referencePoint, surface);
+```
+
+Omitted bounds are calculated from the minimum and maximum initial radii and
+`relativeMargin` (default 0.25). Explicit angular samples can be passed instead
+of using the initial guess's angular order. A trial must have the same angular
+samples in the same order, use the same reference point, and lie within the
+shell; extrapolation is rejected. A shell is a snapshot: its owner must rebuild
+it if its grid data, reference point, angular samples, or interpolation
+configuration change. Construction and interpolation replace their output only
+on success.
+
+Metric derivatives are interpolated as Cartesian tensor components. They are
+not necessarily the exact derivatives of the independently interpolated
+metric. Coordinate geometry is computed at the surface, while surface normals
+and shape derivatives remain for the caller to populate. A shell result has no
+single Cartesian stencil diagnostic; its `interpolationDiagnosticsAvailable`
+flag is false. Cubic Lagrange interpolation is continuous at stencil changes,
+but does not guarantee a continuous radial derivative there.
+
 ## Local Postprocessing Build
 
 Build from inside this folder:
