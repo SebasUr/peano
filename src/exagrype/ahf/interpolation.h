@@ -207,6 +207,8 @@ CompactLinearFit FitCompactLinearPolynomial(
   const LinearReconstructionOptions& options = {}
 );
 
+struct ProcedureTiming;
+
 struct CartesianToSurfaceOptions {
   CartesianToSurfaceMethod method = CartesianToSurfaceMethod::WeightedPolynomial;
   std::size_t numberOfNeighbours = 8;
@@ -218,6 +220,7 @@ struct CartesianToSurfaceOptions {
   bool allowOrderReduction = false;
   /** Allowed distance outside the grid AABB as a fraction of its diagonal. */
   double domainRelativeTolerance = 0.05;
+  ProcedureTiming* timing = nullptr; ///< Optional caller-owned timing accumulator.
 };
 
 /** Physical fields reconstructed at one arbitrary Cartesian target. */

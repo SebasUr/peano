@@ -20,6 +20,8 @@ using SpectralResidual = std::function<std::vector<double>(const std::vector<dou
 /**
  * Parameters for the damped Newton solve.
  */
+struct ProcedureTiming;
+
 struct SpectralNewtonOptions {
   double tolerance = 1.0e-10;            ///< convergence threshold on ||R||_inf
   double massScale = 1.0;               ///< effective tolerance = tolerance / massScale
@@ -39,6 +41,7 @@ struct SpectralNewtonOptions {
    * and above 0.55 on aliased ones. Infinity disables the check.
    */
   double maxRelativeExpansionError = 0.3;
+  ProcedureTiming* timing = nullptr; ///< Optional caller-owned timing accumulator.
 };
 
 /**

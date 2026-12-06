@@ -1,4 +1,5 @@
 #include "spectral-solver.h"
+#include "procedure-timing.h"
 
 #include <algorithm>
 #include <cmath>
@@ -80,6 +81,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
                                          const SpectralResidual& residual,
                                          const std::vector<double>& initialCoefficients,
                                          const SpectralNewtonOptions& options) {
+  detail::ScopedSeconds solverTimer(options.timing ? &options.timing->solverSeconds : nullptr);
   const std::size_t n = initialCoefficients.size();
   const double effectiveTolerance =
     options.tolerance / (options.massScale > 0.0 ? options.massScale : 1.0);
@@ -130,6 +132,14 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
       result.message = "converged";
       return result;
     }
+
+    double iterationSeconds = 0.0;
+    struct RecordIteration {
+      ProcedureTiming* timing;
+      double& seconds;
+      ~RecordIteration() { if (timing) timing->iterationSeconds.push_back(seconds); }
+    } record{options.timing, iterationSeconds};
+    detail::ScopedSeconds iterationTimer(options.timing ? &iterationSeconds : nullptr);
 
     // Dense central-difference Jacobian J[p][q] = dR_p / da_q.
     std::vector<std::vector<double>> jacobian(n, std::vector<double>(n, 0.0));

@@ -1,4 +1,5 @@
 #include "interpolation.h"
+#include "procedure-timing.h"
 
 #include <algorithm>
 #include <array>
@@ -791,7 +792,12 @@ CartesianPointInterpolator::CartesianPointInterpolator(
 ):
   _gridData(&gridData),
   _options(options),
-  _spatialIndex(gridData),
+  _spatialIndex([&] {
+    detail::ScopedSeconds timer(options.timing
+      ? &options.timing->spatialIndexConstructionSeconds : nullptr);
+    if (options.timing) ++options.timing->spatialIndexConstructions;
+    return CartesianSpatialIndex(gridData);
+  }()),
   _domainMinimum(gridData.coordinates.front()),
   _domainMaximum(gridData.coordinates.front()) {
   if (!gridData.isConsistent()) {
@@ -858,6 +864,8 @@ void CartesianPointInterpolator::interpolatePoints(
   std::span<const GridCoordinate> targets,
   std::vector<InterpolatedCartesianPoint>& output
 ) const {
+  detail::ScopedSeconds timer(_options.timing ? &_options.timing->interpolationSeconds : nullptr);
+  if (_options.timing) ++_options.timing->interpolationCalls;
   std::vector<InterpolatedCartesianPoint> reconstructed;
   reconstructed.reserve(targets.size());
 
