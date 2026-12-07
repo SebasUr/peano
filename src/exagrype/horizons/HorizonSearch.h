@@ -173,17 +173,26 @@ namespace exagrype {
      * From the starting spheres the finder plans, its Newton solve can
      * converge to an inner one, which passes the validation as well. Hence
      * the surface from the previous common horizon wins unless the finder
-     * rejects it or the planned surface is valid and has a larger area.
+     * rejects it or the planned surface is valid and lies further out.
      *
-     * @param planned Validation status and area of the planned surface,
-     *   nothing if the finder did not plan or reconstruct one.
+     * Further out means a larger mean coordinate radius: both surfaces are
+     * star-shaped about the centre of mass of the punctures, so the one
+     * which encloses the other has the larger mean radius. The area does not
+     * decide: an inner marginally trapped surface can have a larger area than
+     * the apparent horizon, as after a merger.
+     *
+     * @param radiusFromPrevious meanCoordinateRadius of the surface from the
+     *   previous common horizon, NaN if that search did not converge.
+     * @param planned Validation status and mean coordinate radius of the
+     *   planned surface, nothing if the finder did not plan or reconstruct
+     *   one.
      */
     bool replacesPlannedCommonHorizon(
       ::exahype2::ccz4::ahf::AHCommonHorizonValidationStatus fromPrevious,
-      double                                                 areaFromPrevious,
+      double                                                 radiusFromPrevious,
       std::optional<::exahype2::ccz4::ahf::AHCommonHorizonValidationStatus>
              planned,
-      double areaPlanned
+      double radiusPlanned
     );
 
     /**

@@ -310,22 +310,22 @@ void exagrype::horizons::recordHorizon(
 
 bool exagrype::horizons::replacesPlannedCommonHorizon(
   ::exahype2::ccz4::ahf::AHCommonHorizonValidationStatus fromPrevious,
-  double                                                 areaFromPrevious,
+  double                                                 radiusFromPrevious,
   std::optional<::exahype2::ccz4::ahf::AHCommonHorizonValidationStatus>
          planned,
-  double areaPlanned
+  double radiusPlanned
 ) {
   using Status = ahf::AHCommonHorizonValidationStatus;
-  if (fromPrevious == Status::Rejected or not std::isfinite(areaFromPrevious)) {
+  if (fromPrevious == Status::Rejected or not std::isfinite(radiusFromPrevious)) {
     return false;
   }
   if (not planned.has_value() or *planned == Status::Rejected
-      or not std::isfinite(areaPlanned)) {
+      or not std::isfinite(radiusPlanned)) {
     return true;
   }
   // Both surfaces are valid: the outer one, with a relative tolerance as
   // both may be the same surface
-  return areaPlanned <= areaFromPrevious * (1.0 + 1.0e-6);
+  return radiusPlanned <= radiusFromPrevious * (1.0 + 1.0e-6);
 }
 
 
@@ -426,10 +426,11 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
         );
       }
     }
-    // Area of the surface from the previous common horizon, if it converged
-    const auto areaFromPrevious = [&]() {
+    // Mean radius of the surface from the previous common horizon, if it
+    // converged
+    const auto radiusFromPrevious = [&]() {
       return fromPrevious->search.horizon.has_value()
-               ? fromPrevious->search.horizon->area
+               ? fromPrevious->search.horizon->meanCoordinateRadius
                : NAN;
     };
     const auto horizonFromPrevious = [&](std::size_t plannedAttempts) {
@@ -460,9 +461,11 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
               : std::nullopt;
         if (replacesPlannedCommonHorizon(
               fromPrevious->validation.status,
-              areaFromPrevious(),
+              radiusFromPrevious(),
               planned,
-              entry.search.horizon.has_value() ? entry.search.horizon->area : NAN
+              entry.search.horizon.has_value()
+                ? entry.search.horizon->meanCoordinateRadius
+                : NAN
             )) {
           horizon = horizonFromPrevious(entry.search.attempts.size());
           surface = &*fromPrevious->search.horizon;

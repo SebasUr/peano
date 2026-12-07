@@ -2,6 +2,7 @@
 // use, please see the copyright notice at www.peano-framework.org
 #include "../../ahf/test/require-asserts.h"
 
+#include "exagrype/ahf/peano-input.h"
 #include "exagrype/horizons/HorizonSearch.h"
 #include "regions.h"
 
@@ -346,16 +347,67 @@ namespace exagrype::horizons::tests::search {
 
     void testReplacesPlannedCommonHorizon() {
       // The previous common surface failed or was rejected: the plan stays
-      assert(not replacesPlannedCommonHorizon(Status::Rejected, 50.0, std::nullopt, NaN));
+      assert(not replacesPlannedCommonHorizon(Status::Rejected, 0.5, std::nullopt, NaN));
       assert(not replacesPlannedCommonHorizon(Status::FullyValidated, NaN, std::nullopt, NaN));
       // Nothing valid planned
-      assert(replacesPlannedCommonHorizon(Status::FullyValidated, 50.0, std::nullopt, NaN));
-      assert(replacesPlannedCommonHorizon(Status::ProvisionallyValidated, 50.0, Status::Rejected, 66.0));
-      // Both valid: the outer surface, i.e. the larger area
-      assert(replacesPlannedCommonHorizon(Status::FullyValidated, 43.4, Status::FullyValidated, 35.0));
-      assert(not replacesPlannedCommonHorizon(Status::FullyValidated, 35.0, Status::FullyValidated, 43.4));
-      assert(replacesPlannedCommonHorizon(Status::FullyValidated, 43.4, Status::FullyValidated, 43.4));
+      assert(replacesPlannedCommonHorizon(Status::FullyValidated, 0.5, std::nullopt, NaN));
+      assert(replacesPlannedCommonHorizon(Status::ProvisionallyValidated, 0.5, Status::Rejected, 0.15));
+      // Both valid: the outer surface, i.e. the larger mean radius
+      assert(replacesPlannedCommonHorizon(Status::FullyValidated, 0.46, Status::ProvisionallyValidated, 0.15));
+      assert(not replacesPlannedCommonHorizon(Status::FullyValidated, 0.15, Status::FullyValidated, 0.46));
+      assert(replacesPlannedCommonHorizon(Status::FullyValidated, 0.46, Status::FullyValidated, 0.46));
       std::cout << "The outer of two valid common surfaces is the horizon" << std::endl;
+    }
+
+    /**
+     * The binary of the single-black-hole benchmark after the merger: from
+     * the previous common horizon (M_irr 0.929, mean radius 0.46), the finder's
+     * own common search converged to an inner surface (1.148, 0.15), which
+     * has the larger area, and the search kept it. nestedSpheres() has such
+     * an inner surface. The finder's planned search lands on it (the first
+     * attempt converges), the search from the previous horizon finds the
+     * horizon again, and the outer one wins.
+     */
+    void testInnerCommonSurfaceWithLargerArea() {
+      const Region region = makeRegion(nestedSpheres(), {0.013, 0.007, 0.0}, 0.9, 3, 8);
+      const SearchOptions options{.lMax = 2};
+      const std::vector<BlackHole> blackHoles{
+        {.id = "bh0", .position = {0.05, 0.0, 0.0}, .mass = 0.5},
+        {.id = "bh1", .position = {-0.05, 0.0, 0.0}, .mass = 0.5}};
+      const std::string id = ahf::MakeCommonHorizonId({"bh0", "bh1"});
+
+      // The horizon, from a sphere outside the bump
+      PreviousSurfaces previous;
+      {
+        ahf::AHSearchOptions search;
+        search.lMax              = options.lMax;
+        search.interpolation     = interpolationOptions(region, options);
+        search.solver.massScale  = 1.0;
+        search.attempts.push_back({.referencePoint = {0.0, 0.0, 0.0}, .initialRadius = 0.6});
+        ahf::GridData grid;
+        ahf::ReadGridFromPeano(region, grid);
+        const ahf::AHSearchResult horizon = ahf::FindApparentHorizon(grid, search);
+        assert(horizon.converged and horizon.horizon.has_value());
+        assert(std::abs(horizon.horizon->meanCoordinateRadius - 0.676) < 0.01);
+        previous[id] = *horizon.horizon;
+      }
+
+      const SearchResult result = findHorizons(region, blackHoles, options, true, previous);
+      const Horizon*     common = nullptr;
+      for (const Horizon& horizon : result.horizons) {
+        if (horizon.id == id) {
+          common = &horizon;
+        }
+      }
+      assert(common != nullptr and common->found);
+      // Chosen from the previous horizon, not the planned first attempt
+      assert(common->attempt > 0);
+      assert(std::abs(common->meanRadius - 0.676) < 0.01);
+      assert(std::abs(common->irreducibleMass - 1.030) < 0.002);
+      assert(std::abs(previous.at(id).meanCoordinateRadius - 0.676) < 0.01);
+      std::cout << "An inner common surface with a larger area does not replace "
+                   "the horizon, M_irr = "
+                << common->irreducibleMass << std::endl;
     }
 
     /**
@@ -518,6 +570,7 @@ int main() {
   testCommonSearchOptions();
   testCommonHorizonRecording();
   testReplacesPlannedCommonHorizon();
+  testInnerCommonSurfaceWithLargerArea();
   testRequestedHalfWidth();
   testMergeCloseGroups();
   testTrackAndGroup();
