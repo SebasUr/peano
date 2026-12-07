@@ -42,6 +42,10 @@ namespace {
     return norm({a[0] - b[0], a[1] - b[1], a[2] - b[2]});
   }
 
+  bool isFinite(const Point& p) {
+    return std::isfinite(p[0]) and std::isfinite(p[1]) and std::isfinite(p[2]);
+  }
+
   std::string format(const Point& p) {
     std::ostringstream out;
     out << "(" << p[0] << "," << p[1] << "," << p[2] << ")";
@@ -182,8 +186,13 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
   const PunctureTrack puncture = buffer.puncture();
   const Point         position = puncture.measured ? puncture.position : box;
   if (configuration.follow and puncture.measured) {
-    buffer.setCentre(puncture.predict(t + configuration.interval));
+    const Point predicted = puncture.predict(t + configuration.interval);
+    if (isFinite(predicted)) {
+      buffer.setCentre(predicted);
+    }
   }
+  // Centre of the next collection, which the auto size measures from
+  const Point nextBox = buffer.centre();
   buffer.applyPendingHalfWidth();
   buffer.synchronise();
 
@@ -214,16 +223,18 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
     const double   volume    = smallestVolume(region);
     const double   support   = configuration.search.supportInVolumes * volume;
     const double   minMargin = configuration.minMarginInVolumes * volume;
-    const double   margin
-      = horizon.found
-          ? dataMargin(region, position, horizon.maxRadius, support)
-          : NaN;
+    const double   margin    = horizonDataMargin(region, horizon, support);
 
     const double motion = norm(puncture.velocity) * configuration.interval;
-    const double wanted
-      = horizon.found
-          ? halfWidthFor(horizon, horizon.centre, support, motion, minMargin)
-          : 1.25 * halfWidth;
+    const double wanted = requestedHalfWidth(
+      result.horizons,
+      {blackHole},
+      nextBox,
+      halfWidth,
+      support,
+      motion,
+      minMargin
+    );
     if (configuration.autoSize) {
       RegionBuffer::getInstance().requestHalfWidth(
         std::min(wanted, configuration.maxHalfWidth)
@@ -327,6 +338,21 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
   const Point  box       = buffer.centre();
   const double halfWidth = buffer.halfWidth();
 
+  // A box which missed the mesh: no puncture to track, and with an infinite
+  // volume every pair of punctures would look merged
+  if (not usableRegion(*gathered)) {
+    logWarning(
+      "collectSeveralBlackHoles(...)",
+      "t=" << t << ": the box " << format(box) << " with half width "
+           << halfWidth << " holds no data, skip this collection"
+    );
+    buffer.synchronise();
+    if (syncAfterSearch) {
+      buffer.synchronise();
+    }
+    return;
+  }
+
   const bool firstCollection = _positions.empty();
   if (firstCollection) {
     for (const std::array<double, 4>& blackHole : configuration.blackHoles) {
@@ -338,22 +364,7 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
 
   const std::vector<Point> previous = _positions;
   const double             volume   = smallestVolume(*gathered);
-  for (std::size_t i = 0; i < _positions.size(); i++) {
-    double closest = std::numeric_limits<double>::infinity();
-    for (std::size_t j = 0; j < _positions.size(); j++) {
-      if (j != i) {
-        closest = std::min(closest, distance(_positions[i], _positions[j]));
-      }
-    }
-    const std::optional<Point> found = locatePuncture(
-      *gathered,
-      _positions[i],
-      std::max(0.5 * closest, 2.0 * volume)
-    );
-    if (found.has_value()) {
-      _positions[i] = *found;
-    }
-  }
+  _positions                        = trackPunctures(*gathered, _positions);
   if (not firstCollection and t > _lastTime) {
     for (std::size_t i = 0; i < _positions.size(); i++) {
       for (int d = 0; d < 3; d++) {
@@ -364,56 +375,35 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
   }
   _lastTime = t;
 
-  for (bool merged = true; merged;) {
-    merged = false;
-    for (std::size_t a = 0; a < _groups.size() and not merged; a++) {
-      for (std::size_t b = a + 1; b < _groups.size() and not merged; b++) {
-        const double gap = distance(
-          _positions[_groups[a][0]],
-          _positions[_groups[b][0]]
-        );
-        if (gap < 2.0 * volume) {
-          _groups[a]
-            .insert(_groups[a].end(), _groups[b].begin(), _groups[b].end());
-          _groups.erase(_groups.begin() + static_cast<std::ptrdiff_t>(b));
-          merged = true;
-          logInfo(
-            "collectSeveralBlackHoles(...)",
-            "t=" << t << ": punctures closer than " << 2.0 * volume << ", now "
-                 << _groups.size() << " black hole(s)"
-          );
-        }
-      }
-    }
+  if (mergeCloseGroups(_groups, _positions, volume)) {
+    logInfo(
+      "collectSeveralBlackHoles(...)",
+      "t=" << t << ": punctures closer than " << 2.0 * volume << ", now "
+           << _groups.size() << " black hole(s)"
+    );
   }
 
-  // One black hole per group, at the centre of its punctures
-  std::vector<BlackHole> blackHoles;
-  std::vector<Point>     centres, velocities, predicted;
-  double                 maxSpeed = 0.0;
-  for (const std::vector<int>& group : _groups) {
-    std::vector<int> members = group;
-    std::sort(members.begin(), members.end());
-    double mass     = 0.0;
-    Point  centre   = {0.0, 0.0, 0.0};
-    Point  velocity = {0.0, 0.0, 0.0};
-    for (int i : members) {
-      mass += configuration.blackHoles[i][3];
+  // One black hole per group, at the centre of its punctures, moving with
+  // their mean velocity
+  std::vector<double> masses;
+  for (const std::array<double, 4>& blackHole : configuration.blackHoles) {
+    masses.push_back(blackHole[3]);
+  }
+  std::vector<BlackHole> blackHoles = blackHolesOfGroups(
+    _groups,
+    _positions,
+    masses
+  );
+  std::vector<Point> centres, velocities, predicted;
+  double             maxSpeed = 0.0;
+  for (std::size_t g = 0; g < _groups.size(); g++) {
+    Point velocity = {0.0, 0.0, 0.0};
+    for (int i : _groups[g]) {
       for (int d = 0; d < 3; d++) {
-        centre[d] += _positions[i][d] / members.size();
-        velocity[d] += _velocities[i][d] / members.size();
+        velocity[d] += _velocities[i][d] / _groups[g].size();
       }
     }
-    std::string id = "bh" + std::to_string(members[0]);
-    if (members.size() > 1) {
-      // The id of the finder's common horizon, e.g. common[bh0+bh1]
-      std::vector<std::string> ids;
-      for (int i : members) {
-        ids.push_back("bh" + std::to_string(i));
-      }
-      id = ::exahype2::ccz4::ahf::MakeCommonHorizonId(ids);
-    }
-    blackHoles.push_back({id, centre, mass});
+    const Point& centre = blackHoles[g].position;
     centres.push_back(centre);
     velocities.push_back(velocity);
     predicted.push_back(
@@ -436,7 +426,11 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
       }
       nextBox[d] = 0.5 * (lower + upper);
     }
-    buffer.setCentre(nextBox);
+    if (isFinite(nextBox)) {
+      buffer.setCentre(nextBox);
+    } else {
+      nextBox = box;
+    }
   }
   buffer.applyPendingHalfWidth();
   buffer.synchronise();
@@ -462,26 +456,15 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
       const double motion    = maxSpeed * configuration.interval;
 
       if (configuration.autoSize) {
-        double wanted   = 0.0;
-        bool   complete = true;
-        for (const BlackHole& blackHole : blackHoles) {
-          bool found = false;
-          for (const Horizon& horizon : result.horizons) {
-            found = found or (horizon.found and horizon.id == blackHole.id);
-          }
-          complete = complete and found;
-        }
-        for (const Horizon& horizon : result.horizons) {
-          if (horizon.found) {
-            wanted = std::max(
-              wanted,
-              halfWidthFor(horizon, nextBox, support, motion, minMargin)
-            );
-          }
-        }
-        if (not complete) {
-          wanted = std::max(wanted, 1.25 * halfWidth);
-        }
+        const double wanted = requestedHalfWidth(
+          result.horizons,
+          blackHoles,
+          nextBox,
+          halfWidth,
+          support,
+          motion,
+          minMargin
+        );
         RegionBuffer::getInstance().requestHalfWidth(
           std::min(wanted, configuration.maxHalfWidth)
         );
@@ -489,10 +472,7 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
 
       std::vector<Row> rows;
       for (const Horizon& horizon : result.horizons) {
-        const double margin
-          = horizon.found
-              ? dataMargin(region, horizon.centre, horizon.maxRadius, support)
-              : NaN;
+        const double margin = horizonDataMargin(region, horizon, support);
         Row row{
           .t         = t,
           .retry     = 0,

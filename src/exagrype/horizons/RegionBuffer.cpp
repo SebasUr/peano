@@ -96,14 +96,7 @@ bool exagrype::horizons::RegionBuffer::overlaps(
   const tarch::la::Vector<Dimensions, double>& x,
   const tarch::la::Vector<Dimensions, double>& h
 ) const {
-  for (int d = 0; d < 3; d++) {
-    const bool below = x[d] + 0.5 * h[d] < _centre[d] - _halfWidth;
-    const bool above = x[d] - 0.5 * h[d] > _centre[d] + _halfWidth;
-    if (below or above) {
-      return false;
-    }
-  }
-  return true;
+  return boxOverlaps(_centre, _halfWidth, {x[0], x[1], x[2]}, {h[0], h[1], h[2]});
 }
 
 

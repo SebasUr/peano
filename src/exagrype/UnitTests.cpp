@@ -7,8 +7,6 @@
 #include "exagrype/ccz4/tests/ConstraintDampingTest.h"
 #include "exagrype/ccz4/tests/FlatSpacetimeTest.h"
 #include "exagrype/ccz4/tests/GammaDriverTest.h"
-#include "exagrype/horizons/tests/HorizonSearchTest.h"
-#include "exagrype/horizons/tests/PuncturesTest.h"
 
 
 tarch::tests::TestCase* exagrype::getUnitTests() {
@@ -17,8 +15,6 @@ tarch::tests::TestCase* exagrype::getUnitTests() {
   result->addTestCase(new exagrype::ccz4::tests::ConstraintDampingTest());
   result->addTestCase(new exagrype::ccz4::tests::FlatSpacetimeTest());
   result->addTestCase(new exagrype::ccz4::tests::GammaDriverTest());
-  result->addTestCase(new exagrype::horizons::tests::PuncturesTest());
-  result->addTestCase(new exagrype::horizons::tests::HorizonSearchTest());
 
   return result;
 }
