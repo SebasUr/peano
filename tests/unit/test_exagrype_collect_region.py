@@ -115,11 +115,30 @@ def test_box_starts_between_the_black_holes(tmp_path):
         {"time_in_between": 0.0},
         {"retry": True, "black_holes": BINARY},
         {"retry": True, "async_search": True},
+        {"half_width": 0.0},
+        {"half_width": -1.0},
+        {"half_width": float("inf")},
+        {"centre": (0.0, 0.0)},
+        {"centre": (0.0, float("nan"), 0.0)},
+        {"black_holes": [(0.0, 0.0, 0.0, 0.0)]},
+        {"black_holes": [(float("nan"), 0.0, 0.0, 1.0)]},
+        {"max_half_width": float("nan")},
+        {"max_half_width": 0.0},
     ],
 )
 def test_invalid_arguments_are_rejected(arguments):
     with pytest.raises(ValueError):
         exagrype.api.CollectRegion(_solver(), **arguments)
+
+
+def test_unbounded_half_width_compiles(tmp_path):
+    # repr(float("inf")) is inf, which is no C++ literal
+    _, action_set = _collector(
+        _solver(), tmp_path, auto_size=True, max_half_width=float("inf")
+    )
+    code = _flat(action_set.get_body_of_unprepareTraversal())
+    assert ".maxHalfWidth = std::numeric_limits<double>::infinity()" in code
+    assert "#include <limits>" in action_set.get_includes()
 
 
 def test_one_collector_per_project(tmp_path):
