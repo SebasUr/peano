@@ -112,6 +112,27 @@ namespace exagrype::horizons::tests {
   }
 
   /** Index of phi in the values of a patch */
+  /**
+   * Time symmetric, conformally flat and spherically symmetric data, whose
+   * areal radius r psi^2 = r + 1 + 1/(4r) + 0.5 exp(-((r - 0.45)/0.12)^2)
+   * is Schwarzschild of mass 1 plus a bump. With K = 0 every sphere where
+   * the areal radius has an extremum is marginally trapped: the horizon at
+   * r = 0.676 (M_irr = 1.030), a maximal sphere at r = 0.446 (1.253) and a
+   * minimal one at r = 0.292 (1.118). Both inner spheres have a larger area
+   * than the horizon, as the inner common surface after a merger.
+   */
+  inline Field nestedSpheres() {
+    return [](const Point& x) {
+      const double r  = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+      const double q  = (r - 0.45) / 0.12;
+      const double rr = r + 1.0 + 0.25 / r + 0.5 * std::exp(-q * q);
+      std::array<double, Fields> values{};
+      values[0] = values[3] = values[5] = 1.0;
+      values[Fields - 1]                = r / rr;
+      return values;
+    };
+  }
+
   inline std::size_t phiIndex(const Patch& patch, int i, int j, int k) {
     const int n = patch.volumesPerAxis;
     return static_cast<std::size_t>(((k * n + j) * n + i) * Fields + Fields - 1);
