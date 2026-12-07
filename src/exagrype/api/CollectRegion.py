@@ -1,5 +1,6 @@
 # This file is part of the ExaGRyPE project. For conditions of distribution and
 # use, please see the copyright notice at www.peano-framework.org
+import math
 import os
 from typing import Sequence
 
@@ -15,6 +16,10 @@ def _cpp(value) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):
+        if math.isnan(value):
+            raise ValueError("a NaN has no C++ literal")
+        if math.isinf(value):
+            return ("" if value > 0 else "-") + "std::numeric_limits<double>::infinity()"
         return repr(value)
     if isinstance(value, str):
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -144,6 +149,7 @@ class _CollectPatchesIntoRegionBuffer(peano4.api.solversteps.ActionSet):
         return """
 #include "exagrype/horizons/HorizonTracker.h"
 #include "exagrype/horizons/RegionBuffer.h"
+#include <limits>
 #include "peano4/utils/Loop.h"
 #include "../repositories/SolverRepository.h"
 """
@@ -303,6 +309,18 @@ class CollectRegion(Solver.Plotter):
             raise ValueError("lmax has to be at least 1")
         if retry and (len(black_holes) > 1 or async_search):
             raise ValueError("retry needs a single black hole and blocking searches")
+        if any(not math.isfinite(float(v)) for bh in black_holes for v in bh):
+            raise ValueError("the positions and masses of the black holes have to be finite")
+        if any(float(bh[3]) <= 0.0 for bh in black_holes):
+            raise ValueError("the masses of the black holes have to be positive")
+        if not math.isfinite(float(half_width)) or half_width <= 0.0:
+            raise ValueError("half_width has to be positive and finite")
+        if centre is not None and (
+            len(centre) != 3 or any(not math.isfinite(float(x)) for x in centre)
+        ):
+            raise ValueError("centre has to be three finite numbers")
+        if math.isnan(float(max_half_width)) or max_half_width <= 0.0:
+            raise ValueError("max_half_width has to be positive (infinity: no limit)")
         self._first_time_stamp = first_time_stamp
         self._time_in_between = time_in_between
         self._black_holes = [[float(v) for v in bh] for bh in black_holes]
