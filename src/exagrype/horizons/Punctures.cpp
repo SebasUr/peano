@@ -70,6 +70,29 @@ double exagrype::horizons::smallestVolume(const Region& region) {
 }
 
 
+bool exagrype::horizons::boxOverlaps(
+  const Point& centre,
+  double       halfWidth,
+  const Point& x,
+  const Point& h
+) {
+  if (not std::isfinite(halfWidth) or halfWidth <= 0.0) {
+    return false;
+  }
+  for (int d = 0; d < 3; d++) {
+    if (not std::isfinite(centre[d])) {
+      return false;
+    }
+    const bool below = x[d] + 0.5 * h[d] < centre[d] - halfWidth;
+    const bool above = x[d] - 0.5 * h[d] > centre[d] + halfWidth;
+    if (below or above) {
+      return false;
+    }
+  }
+  return true;
+}
+
+
 std::optional<exagrype::horizons::Point> exagrype::horizons::
   locatePuncture(const Region& region, const Point& near, double window) {
   double minPhi    = std::numeric_limits<double>::infinity();
@@ -89,7 +112,7 @@ std::optional<exagrype::horizons::Point> exagrype::horizons::
             continue;
           }
           const double phi = patch.values[((k * n + j) * n + i) * Fields + Phi];
-          if (phi < minPhi) {
+          if (std::isfinite(phi) and phi < minPhi) {
             minPhi    = phi;
             minVolume = h;
             argmin    = x;
@@ -109,11 +132,15 @@ std::optional<exagrype::horizons::Point> exagrype::horizons::
     above[d] += minVolume;
     const std::optional<double> phiBelow = phiOfVolume(region, below);
     const std::optional<double> phiAbove = phiOfVolume(region, above);
-    if (not phiBelow.has_value() or not phiAbove.has_value()) {
+    // A non-finite neighbour (ReadGridFromPeano() skips such volumes, but
+    // they are in the region) would make the position NaN: keep the
+    // position of the volume along this axis
+    if (not phiBelow.has_value() or not phiAbove.has_value()
+        or not std::isfinite(*phiBelow) or not std::isfinite(*phiAbove)) {
       continue;
     }
     const double curvature = *phiBelow - 2.0 * minPhi + *phiAbove;
-    if (curvature <= 0.0) {
+    if (not std::isfinite(curvature) or curvature <= 0.0) {
       continue;
     }
     const double shift = 0.5 * (*phiBelow - *phiAbove) / curvature;

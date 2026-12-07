@@ -144,6 +144,8 @@ They can also be run directly:
 
 `exagrype.api.CollectRegion` runs the finder while an ExaGRyPE simulation runs, without writing snapshots. The collector is a plotter: in the plot phase, it copies the fourteen AHF fields of the cells around the black holes into memory, and `ReadGridFromPeano()` (`peano-input.*`) turns these patches into `GridData`. The coupling itself, i.e. the collection, the tracking of the punctures, MPI and the output, lives in `src/exagrype/horizons`, as it needs the Peano runtime; this folder stays independent of Peano. The ExaGRyPE library compiles the core of this folder, but neither `file-input.cpp` nor `ahf-postprocess.cpp`, so it does not require VTK.
 
+The search and the puncture tracking of `src/exagrype/horizons` (`HorizonSearch.*`, `Punctures.*`) need only this core, so `-DENABLE_CCZ4_AHF_TESTS=ON` builds their tests here as well, without Peano: `horizons-punctures-tests`, `horizons-horizon-search-tests` and `horizons-tracking-tests` (`ctest -L horizons`). The tracking tests run sequences of collections as `HorizonTracker` does, with the functions it decides with, on Brill-Lindquist data and on empty, distant, non-finite and holed regions; ctest runs each of them on its own (`horizons-tracking-head-on-tests`, ...). `HORIZONS_TEST_ITERATIONS=10` runs ten times as many random cases.
+
 The single black hole benchmark shows the use (`benchmarks/exagrype/single-black-hole`, options `--ahf-*`):
 
 ```bash

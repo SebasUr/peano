@@ -21,13 +21,30 @@ namespace exagrype {
     double smallestVolume(const Region& region);
 
     /**
+     * Does the cell with centre x and edge lengths h overlap the box around
+     * centre with halfWidth? Never for a box which is not finite, e.g. one
+     * that followed a puncture position of NaN: every comparison with NaN is
+     * false, so such a box would overlap every cell, and the next collection
+     * would gather the whole mesh.
+     */
+    bool boxOverlaps(
+      const Point& centre,
+      double       halfWidth,
+      const Point& x,
+      const Point& h
+    );
+
+    /**
      * Puncture position: the minimum of phi
      *
      * phi = det(gamma)^(-1/6) goes to zero at the puncture. We take the volume
      * with the smallest phi and fit a parabola along each axis through it and
      * its two neighbours. Close to the puncture, phi ~ 4r^2/M^2, i.e. the fit
      * is (almost) exact, also if the puncture sits on a volume face, where
-     * the plain minimum would be off by half a volume.
+     * the plain minimum would be off by half a volume. Volumes with a
+     * non-finite phi do not take part, and an axis along which a neighbour
+     * is not finite keeps the centre of the volume, so the position is
+     * always finite.
      *
      * @param near   Only volumes within window of near take part.
      * @param window Infinity: all volumes.
