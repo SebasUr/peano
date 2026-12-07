@@ -31,6 +31,7 @@ from .actionsets import ProjectPatchOntoFaces
 from .actionsets import RollOverUpdatedFaceWithSommerfeldBoundaryConditions
 from .actionsets import UpdateCell
 from .actionsets import UpdateCellGPU
+from .actionsets import UpdateCellWithDataMovement
 from .actionsets import ComputeGlobalCFLCondition
 from .actionsets import ComputeMaxEigenvalue
 from .actionsets import ReduceMaxEigenvalue
@@ -68,15 +69,15 @@ def timeStepWithRusanov2D(patchData: "::exahype2::CellData<double, double>&") ->
     output = input[:, 0:NV, 0:NV]
 
     if volumetricSource:
-       source = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV], [0, N]], eval("volumetricSource", input[:, 0:NV, 0:NV], x, t))
+       source = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV], [0, N]], eval("volumetricSource", input[:, 0:NV, 0:NV], getVolumeCentre(x, h, NV), t))
        output[0:NumberOfUnknowns, :, :] = output[0:NumberOfUnknowns, :, :] + dt * source
 
     # The Rusanov flux at a face needs the eigenvalues of both adjacent
     # volumes, i.e. the patch volumes plus the one halo layer across each
     # face along the normal. We never evaluate the remaining halo (edges,
     # corners), which holds no valid data.
-    maxEigenvaluesX = DataBlock([[0, 1], [-1, NV + 1], [0, NV], [0, N]], eval("maxEigenvalue", input[:, -1:NV+1, 0:NV], x, 0))
-    maxEigenvaluesY = DataBlock([[0, 1], [0, NV], [-1, NV + 1], [0, N]], eval("maxEigenvalue", input[:, 0:NV, -1:NV+1], x, 1))
+    maxEigenvaluesX = DataBlock([[0, 1], [-1, NV + 1], [0, NV], [0, N]], eval("maxEigenvalue", input[:, -1:NV+1, 0:NV], getVolumeCentre(x, h, NV), 0))
+    maxEigenvaluesY = DataBlock([[0, 1], [0, NV], [-1, NV + 1], [0, N]], eval("maxEigenvalue", input[:, 0:NV, -1:NV+1], getVolumeCentre(x, h, NV), 1))
 
     lambdaLeft = max(maxEigenvaluesX[0:1, -1:NV-1, 0:NV], maxEigenvaluesX[0:1, 0:NV, 0:NV])
     lambdaRight = max(maxEigenvaluesX[0:1, 0:NV, 0:NV], maxEigenvaluesX[0:1, 1:NV + 1, 0:NV])
@@ -92,8 +93,8 @@ def timeStepWithRusanov2D(patchData: "::exahype2::CellData<double, double>&") ->
     output[0:NumberOfUnknowns, :, :] = output[0:NumberOfUnknowns, :, :] + dt / h(1) * (fluxBottom - fluxTop) * NV * 0.5
 
     if flux:
-      flux_x = DataBlock([[0, NumberOfUnknowns], [-H, NV + H], [0, NV], [0, N]], eval("flux", input[:, -1:NV+1, 0:NV], x, 0))
-      flux_y = DataBlock([[0, NumberOfUnknowns], [0, NV], [-H, NV + H], [0, N]], eval("flux", input[:, 0:NV, -1:NV+1], x, 1))
+      flux_x = DataBlock([[0, NumberOfUnknowns], [-H, NV + H], [0, NV], [0, N]], eval("flux", input[:, -1:NV+1, 0:NV], getVolumeCentre(x, h, NV), 0))
+      flux_y = DataBlock([[0, NumberOfUnknowns], [0, NV], [-H, NV + H], [0, N]], eval("flux", input[:, 0:NV, -1:NV+1], getVolumeCentre(x, h, NV), 1))
       
       output[0:NumberOfUnknowns, :, :] = output[0:NumberOfUnknowns, :, :] + 0.5 * NV * dt / h(0) *  (flux_x[:, -1:NV-1, 0:NV] - flux_x[:, 1:NV+1, 0:NV])
       output[0:NumberOfUnknowns, :, :] = output[0:NumberOfUnknowns, :, :] + 0.5 * NV * dt / h(1) * (flux_y[:, 0:NV, -1:NV-1] - flux_y[:, 0:NV, 1:NV+1])
@@ -101,12 +102,12 @@ def timeStepWithRusanov2D(patchData: "::exahype2::CellData<double, double>&") ->
     if nonconservativeProduct:
        average_x = 0.5 * (input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, -1:NV, 0:NV] + input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV + 1, 0:NV])
        delta_x = input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV + H, 0:NV] - input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, -H:NV, 0:NV]
-       nonconservative_x = DataBlock([[0, NumberOfUnknowns], [0, NV + H], [0, NV], [0, N]], eval("nonconservativeProduct", average_x, delta_x, x, h, t, dt, 0))
+       nonconservative_x = DataBlock([[0, NumberOfUnknowns], [0, NV + H], [0, NV], [0, N]], eval("nonconservativeProduct", average_x, delta_x, getCentreOfFaceWithinPatch(x, h, NV, 0), getVolumeSize(h, NV), t, dt, 0))
        output[0:NumberOfUnknowns, :, :] = output[0:NumberOfUnknowns, :, :] + 0.5 * NV * dt / h(0) * (-nonconservative_x[:, 0:NV, 0:NV] - nonconservative_x[:, 1:NV+1, 0:NV])
        
        average_y = 0.5 * (input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, -1:NV] + input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, 0:NV + 1])
        delta_y = input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, 0:NV + H] - input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, -H:NV]
-       nonconservative_y = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV + H], [0, N]], eval("nonconservativeProduct", average_y, delta_y, x, h, t, dt, 1))
+       nonconservative_y = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV + H], [0, N]], eval("nonconservativeProduct", average_y, delta_y, getCentreOfFaceWithinPatch(x, h, NV, 1), getVolumeSize(h, NV), t, dt, 1))
        output[0:NumberOfUnknowns, :, :] = output[0:NumberOfUnknowns, :, :] + 0.5 * NV * dt / h(1) * (-nonconservative_y[:, 0:NV, 0:NV] - nonconservative_y[:, 0:NV, 1:NV+1])
 
 
@@ -123,14 +124,14 @@ def timeStepWithRusanov3D(patchData: "::exahype2::CellData<double, double>&") ->
     output = input[:, 0:NV, 0:NV, 0:NV]
 
     if volumetricSource:
-       source = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV], [0, NV], [0, N]], eval("volumetricSource", input[:, 0:NV, 0:NV, 0:NV], x, t))
+       source = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV], [0, NV], [0, N]], eval("volumetricSource", input[:, 0:NV, 0:NV, 0:NV], getVolumeCentre(x, h, NV), t))
        output[0:NumberOfUnknowns, :, :, :] = output[0:NumberOfUnknowns, :, :, :] + dt * source
 
     # As in 2d: patch volumes plus the one halo layer across each face along
     # the normal only, never the edges and corners of the halo
-    maxEigenvaluesX = DataBlock([[0, 1], [-1, NV + 1], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input[:, -1:NV+1, 0:NV, 0:NV], x, 0))
-    maxEigenvaluesY = DataBlock([[0, 1], [0, NV], [-1, NV + 1], [0, NV], [0, N]], eval("maxEigenvalue", input[:, 0:NV, -1:NV+1, 0:NV], x, 1))
-    maxEigenvaluesZ = DataBlock([[0, 1], [0, NV], [0, NV], [-1, NV + 1], [0, N]], eval("maxEigenvalue", input[:, 0:NV, 0:NV, -1:NV+1], x, 2))
+    maxEigenvaluesX = DataBlock([[0, 1], [-1, NV + 1], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input[:, -1:NV+1, 0:NV, 0:NV], getVolumeCentre(x, h, NV), 0))
+    maxEigenvaluesY = DataBlock([[0, 1], [0, NV], [-1, NV + 1], [0, NV], [0, N]], eval("maxEigenvalue", input[:, 0:NV, -1:NV+1, 0:NV], getVolumeCentre(x, h, NV), 1))
+    maxEigenvaluesZ = DataBlock([[0, 1], [0, NV], [0, NV], [-1, NV + 1], [0, N]], eval("maxEigenvalue", input[:, 0:NV, 0:NV, -1:NV+1], getVolumeCentre(x, h, NV), 2))
     
     lambdaLeft = max(maxEigenvaluesX[0:1, -1:NV-1, 0:NV, 0:NV], maxEigenvaluesX[0:1, 0:NV, 0:NV, 0:NV])
     lambdaRight = max(maxEigenvaluesX[0:1, 0:NV, 0:NV, 0:NV], maxEigenvaluesX[0:1, 1:NV + 1, 0:NV, 0:NV])
@@ -152,9 +153,9 @@ def timeStepWithRusanov3D(patchData: "::exahype2::CellData<double, double>&") ->
     output[0:NumberOfUnknowns, :, :, :] = output[0:NumberOfUnknowns, :, :, :] + dt / h(2) * (fluxNear - fluxFar) * NV * 0.5
 
     if flux:
-      flux_x = DataBlock([[0, NumberOfUnknowns], [-H, NV + H], [0, NV], [0, NV], [0, N]], eval("flux", input[:, -1:NV+1, 0:NV, 0:NV], x, 0))
-      flux_y = DataBlock([[0, NumberOfUnknowns], [0, NV], [-H, NV + H], [0, NV], [0, N]], eval("flux", input[:, 0:NV, -1:NV+1, 0:NV], x, 1))
-      flux_z = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV], [-H, NV + H], [0, N]], eval("flux", input[:, 0:NV, 0:NV, -1:NV+1], x, 2))
+      flux_x = DataBlock([[0, NumberOfUnknowns], [-H, NV + H], [0, NV], [0, NV], [0, N]], eval("flux", input[:, -1:NV+1, 0:NV, 0:NV], getVolumeCentre(x, h, NV), 0))
+      flux_y = DataBlock([[0, NumberOfUnknowns], [0, NV], [-H, NV + H], [0, NV], [0, N]], eval("flux", input[:, 0:NV, -1:NV+1, 0:NV], getVolumeCentre(x, h, NV), 1))
+      flux_z = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV], [-H, NV + H], [0, N]], eval("flux", input[:, 0:NV, 0:NV, -1:NV+1], getVolumeCentre(x, h, NV), 2))
       output[0:NumberOfUnknowns, :, :, :] = output[0:NumberOfUnknowns, :, :, :] + 0.5 * NV * dt / h(0) *  (flux_x[:, -1:NV-1, 0:NV, 0:NV] - flux_x[:, 1:NV+1, 0:NV, 0:NV])
       output[0:NumberOfUnknowns, :, :, :] = output[0:NumberOfUnknowns, :, :, :] + 0.5 * NV * dt / h(1) * (flux_y[:, 0:NV, -1:NV-1, 0:NV] - flux_y[:, 0:NV, 1:NV+1, 0:NV])
       output[0:NumberOfUnknowns, :, :, :] = output[0:NumberOfUnknowns, :, :, :] + 0.5 * NV * dt / h(2) * (flux_z[:, 0:NV, 0:NV, -1:NV-1] - flux_z[:, 0:NV, 0:NV, 1:NV+1])
@@ -162,30 +163,31 @@ def timeStepWithRusanov3D(patchData: "::exahype2::CellData<double, double>&") ->
     if nonconservativeProduct:
        average_x = 0.5 * (input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, -1:NV, 0:NV, 0:NV] + input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV + 1, 0:NV, 0:NV])
        delta_x = input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV + H, 0:NV, 0:NV] - input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, -H:NV, 0:NV, 0:NV]
-       nonconservative_x = DataBlock([[0, NumberOfUnknowns], [0, NV + H], [0, NV], [0, NV], [0, N]], eval("nonconservativeProduct", average_x, delta_x, x, h, t, dt, 0))
+       nonconservative_x = DataBlock([[0, NumberOfUnknowns], [0, NV + H], [0, NV], [0, NV], [0, N]], eval("nonconservativeProduct", average_x, delta_x, getCentreOfFaceWithinPatch(x, h, NV, 0), getVolumeSize(h, NV), t, dt, 0))
        output[0:NumberOfUnknowns, :, :, :] = output[0:NumberOfUnknowns, :, :, :] + 0.5 * NV * dt / h(0) * (-nonconservative_x[:, 0:NV, 0:NV, 0:NV] - nonconservative_x[:, 1:NV+1, 0:NV, 0:NV])
        
        average_y = 0.5 * (input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, -1:NV, 0:NV] + input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, 0:NV + 1, 0:NV])
        delta_y = input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, 0:NV + H, 0:NV] - input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, -H:NV, 0:NV]
-       nonconservative_y = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV + H], [0, NV], [0, N]], eval("nonconservativeProduct", average_y, delta_y, x, h, t, dt, 1))
+       nonconservative_y = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV + H], [0, NV], [0, N]], eval("nonconservativeProduct", average_y, delta_y, getCentreOfFaceWithinPatch(x, h, NV, 1), getVolumeSize(h, NV), t, dt, 1))
        output[0:NumberOfUnknowns, :, :, :] = output[0:NumberOfUnknowns, :, :, :] + 0.5 * NV * dt / h(1) * (-nonconservative_y[:, 0:NV, 0:NV, 0:NV] - nonconservative_y[:, 0:NV, 1:NV+1, 0:NV])
 
        average_z = 0.5 * (input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, 0:NV, -1:NV] + input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, 0:NV, 0:NV + 1])
        delta_z = input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, 0:NV, 0:NV + H] - input[0:NumberOfUnknowns + NumberOfAuxiliaryVariables, 0:NV, 0:NV, -H:NV]
-       nonconservative_z = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV], [0, NV + H], [0, N]], eval("nonconservativeProduct", average_z, delta_z, x, h, t, dt, 2))
+       nonconservative_z = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV], [0, NV + H], [0, N]], eval("nonconservativeProduct", average_z, delta_z, getCentreOfFaceWithinPatch(x, h, NV, 2), getVolumeSize(h, NV), t, dt, 2))
        output[0:NumberOfUnknowns, :, :, :] = output[0:NumberOfUnknowns, :, :, :] + 0.5 * NV * dt / h(2) * (-nonconservative_z[:, 0:NV, 0:NV, 0:NV] - nonconservative_z[:, 0:NV, 0:NV, 1:NV+1])
 
 
 ## Maximum eigenvalue over a 2d patch without halo (patchData.QIn) into patchData.maxEigenvalue
 def maxEigenvalueOverPatch2D(patchData: "::exahype2::CellData<double, double>&") -> "void":
     N = Integer("patchData.numberOfCells")
+    h = DataBlock([[0, N]], "patchData.cellSize", "tarch::la::Vector<2, double>")
     x = DataBlock([[0, N]], "patchData.cellCentre", "tarch::la::Vector<2, double>")
     maxEigenvalues = DataBlock([[0, N]], "patchData.maxEigenvalue", "double")
     input = DataBlock([[0, NumberOfUnknowns + NumberOfAuxiliaryVariables], [0, NV], [0, NV], [0, N]], "patchData.QIn")
 
     if maxEigenvalue:
-      maxEigenvaluesX = DataBlock([[0, 1], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input, x, 0))
-      maxEigenvaluesY = DataBlock([[0, 1], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input, x, 1))
+      maxEigenvaluesX = DataBlock([[0, 1], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input, getVolumeCentre(x, h, NV), 0))
+      maxEigenvaluesY = DataBlock([[0, 1], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input, getVolumeCentre(x, h, NV), 1))
       maxEigenvaluesPerVolume = max(maxEigenvaluesX, maxEigenvaluesY)
       maxEigenvalues = max(maxEigenvaluesPerVolume)
 
@@ -193,14 +195,15 @@ def maxEigenvalueOverPatch2D(patchData: "::exahype2::CellData<double, double>&")
 ## Maximum eigenvalue over a 3d patch without halo (patchData.QIn) into patchData.maxEigenvalue
 def maxEigenvalueOverPatch3D(patchData: "::exahype2::CellData<double, double>&") -> "void":
     N = Integer("patchData.numberOfCells")
+    h = DataBlock([[0, N]], "patchData.cellSize", "tarch::la::Vector<3, double>")
     x = DataBlock([[0, N]], "patchData.cellCentre", "tarch::la::Vector<3, double>")
     maxEigenvalues = DataBlock([[0, N]], "patchData.maxEigenvalue", "double")
     input = DataBlock([[0, NumberOfUnknowns + NumberOfAuxiliaryVariables], [0, NV], [0, NV], [0, NV], [0, N]], "patchData.QIn")
 
     if maxEigenvalue:
-      maxEigenvaluesX = DataBlock([[0, 1], [0, NV], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input, x, 0))
-      maxEigenvaluesY = DataBlock([[0, 1], [0, NV], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input, x, 1))
-      maxEigenvaluesZ = DataBlock([[0, 1], [0, NV], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input, x, 2))
+      maxEigenvaluesX = DataBlock([[0, 1], [0, NV], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input, getVolumeCentre(x, h, NV), 0))
+      maxEigenvaluesY = DataBlock([[0, 1], [0, NV], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input, getVolumeCentre(x, h, NV), 1))
+      maxEigenvaluesZ = DataBlock([[0, 1], [0, NV], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input, getVolumeCentre(x, h, NV), 2))
       maxEigenvaluesXY = max(maxEigenvaluesX, maxEigenvaluesY)
       maxEigenvaluesPerVolume = max(maxEigenvaluesXY, maxEigenvaluesZ)
       maxEigenvalues = max(maxEigenvaluesPerVolume)
@@ -503,9 +506,6 @@ Patch overlap data
                          peano_project,
                          time_step,
                          add_global_tasks=True):
-        """!
-
-        """
         peano4.api.Logger().log("Create time stepping task graph for Finite Volume scheme over block-structured meshes with Rusanov flux")
 
         self.__add_data_to_repository(peano_project)
@@ -551,11 +551,14 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
 
         """
         result = []
-        accelerator_enabled = [any([target == Target.Accelerator for (target, _,_,_,_) in self._configurations])]
+        accelerator_enabled = any([target == Target.Accelerator for (target, _,_,_,_) in self._configurations])
         for pde_term in self._solver.pde_terms:
             if isinstance(pde_term, InitPointWisely):
-                if pde_term.stateless and accelerator_enabled:
-                    result.append((Target.Accelerator, True, OutputLanguage.CPP, MemoryLayout.AoS_AllFlattened, []))
+                if pde_term.stateless:
+                    if accelerator_enabled:
+                        result.append((Target.Accelerator, True, OutputLanguage.CPP, MemoryLayout.AoS_AllFlattened, []))
+                    else:
+                        result.append((Target.Serial, True, OutputLanguage.CPP, MemoryLayout.AoS_AllFlattened, []))
                 else:
                     result.append((Target.Serial, False, OutputLanguage.CPP, MemoryLayout.AoS_AllFlattened, []))
         return result
@@ -580,7 +583,7 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         self._solver.numerical_scheme.max_eigenvalue_kernel_call = self.__construct_kernel_call(
             Target.Serial,
             self._configurations[0][1],
-            self._configurations[0][2],
+            OutputLanguage.CPP,
             MemoryLayout.AoS_AllNested,
             function_name=self._solver.numerical_scheme.max_eigenvalue_kernel_function_name,
         )
@@ -650,20 +653,48 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         use_halos_of_auxiliary_variables(update_cell_task, self._solver)
         update_cell_task.use_cell(self._solver._patch_with_halo, peano4.api.taskgraph.Task.DataAccess.READ_AND_DISCARD)
         update_cell_task.use_cell(self._solver._patch,           peano4.api.taskgraph.Task.DataAccess.WRITE)
-        if self._configurations[0][0] == Target.Accelerator:
-            update_cell_task.add_action_set(
-                UpdateCellGPU(
-                    self._solver,
-                    guard=self._solver.grid_selector.createCellGuard(),
+        
+        if self._configurations[0][2] == OutputLanguage.CPP:
+            if self._configurations[0][0] == Target.Accelerator:
+                update_cell_task.add_action_set(
+                    UpdateCellWithDataMovement(
+                        self._solver,
+                        guard=self._solver.grid_selector.createCellGuard(),
+                        temporary_cell_data_structure="::exahype2::CopyCellDataGPU"
+                    )
                 )
-            )
+            elif self._configurations[0][3] == MemoryLayout.AoS_AllFlattened or self._configurations[0][3] == MemoryLayout.AoS_CellDataFlattened_TemporariesNested:
+                update_cell_task.add_action_set(
+                    UpdateCellWithDataMovement(
+                        self._solver,
+                        guard=self._solver.grid_selector.createCellGuard(),
+                        temporary_cell_data_structure="::exahype2::CellDataFlattened"
+                    )
+                )
+            else:
+                update_cell_task.add_action_set(
+                    UpdateCell(
+                        self._solver,
+                        guard=self._solver.grid_selector.createCellGuard(),
+                    )
+                )
         else:
-            update_cell_task.add_action_set(
-                UpdateCell(
-                    self._solver,
-                    guard=self._solver.grid_selector.createCellGuard(),
+            if self._configurations[0][3] == MemoryLayout.AoS_AllNested or self._configurations[0][3] == MemoryLayout.AoS_CellDataNested_TemporariesFlattened:
+                update_cell_task.add_action_set(
+                    UpdateCellWithDataMovement(
+                        self._solver,
+                        guard=self._solver.grid_selector.createCellGuard(),
+                        temporary_cell_data_structure="::exahype2::MLIRCellDataNested"
+                    )
                 )
-            )
+            else:
+                update_cell_task.add_action_set(
+                    UpdateCellWithDataMovement(
+                        self._solver,
+                        guard=self._solver.grid_selector.createCellGuard(),
+                        temporary_cell_data_structure="::exahype2::MLIRCellDataFlattened"
+                    )
+                )
         update_cell_task.tags.add(Solver.SolutionUpdateTaskTag)
 
         ## Determine the maximum eigenvalue of the updated patches, store it
@@ -774,24 +805,8 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         - functor_parameters: the PDE terms that can be used by the solver
         - function: the Python function itself
 
-        TODO: Currently the MLIR types are passed manually here, this should ideally
-        be inferred
-
         """
 
-        #template_parameters = [
-        #    dslhype.SyntaxTree.Argument("NV", dslhype.SyntaxTree.TInteger()),
-        #    dslhype.SyntaxTree.Argument("H", dslhype.SyntaxTree.TInteger()),
-        #    dslhype.SyntaxTree.Argument("NumberOfUnknowns", dslhype.SyntaxTree.TInteger()),
-        #    dslhype.SyntaxTree.Argument("NumberOfAuxiliaryVariables", dslhype.SyntaxTree.TInteger())
-        #]
-        #
-        #functor_parameters = [
-        #    dslhype.SyntaxTree.Argument("flux", dslhype.SyntaxTree.TCustom("const ::exahype2::fv::rusanov::FluxFunctor&"), "(!llvm.ptr, !llvm.ptr, !llvm.ptr, f64, f64, i32, !llvm.ptr) -> ()"),
-        #    dslhype.SyntaxTree.Argument("nonconservativeProduct", dslhype.SyntaxTree.TCustom("const ::exahype2::fv::rusanov::NonconservativeProductFunctor&"), "(!llvm.ptr, !llvm.ptr, !llvm.ptr, !llvm.ptr, f64, f64, i32, !llvm.ptr) -> ()"),
-        #    dslhype.SyntaxTree.Argument("volumetricSource", dslhype.SyntaxTree.TCustom("const ::exahype2::fv::rusanov::VolumetricSourceFunctor&"), "(!llvm.ptr, !llvm.ptr, f64, !llvm.ptr) -> ()"),
-        #    dslhype.SyntaxTree.Argument("maxEigenvalue", dslhype.SyntaxTree.TCustom("const ::exahype2::fv::rusanov::MaxEigenvalueFunctor&"), "(!llvm.ptr, !llvm.ptr, !llvm.ptr, f64, f64, i32, !llvm.ptr) -> ()")
-        #]
         dimensions = exahype2_project._dimensions
         if dimensions == 2:
             time_step_dsl_function = timeStepWithRusanov2D
@@ -827,21 +842,18 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         temporary_kernels_directory = os.path.join(temporary_output_directory, "kernels")
         kernels_directory = "kernels"
         os.makedirs(temporary_kernels_directory, exist_ok=True)
-        #file_name = 
-        #for file_name in [f"{self._solver.name}_rusanov2d.h", f"{self._solver.name}_rusanov3d.h"]:
+
         file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}_rusanov{dimensions}d.h"), "w")
         file.write(f"""#pragma once
 {required_includes}\n""")
         file.close()
         
         if stateless_kernel_generated:
-            #for file_name in [f"{self._solver.name}_rusanov2d.cpph", f"{self._solver.name}_rusanov3d.cpph"]:
             file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}_rusanov{dimensions}d.cpph"), "w")
             file.write(f"""#include "{self._solver.name}_rusanov{dimensions}d.h"\n""")
             file.close()
         
         if non_stateless_kernel_generated or mlir_kernel_generated:
-            #for file_name in [f"{self._solver.name}_rusanov2d.cpp", f"{self._solver.name}_rusanov3d.cpp"]:
             file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}_rusanov{dimensions}d.cpp"), "w")
             file.write(f"""#include "{self._solver.name}_rusanov{dimensions}d.h"\n""")
             file.close()
@@ -887,6 +899,7 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
                 pde_terms=self._solver.pde_terms,
                 stateless=True,
                 output_file_name=f"{self._solver.name}_rusanov{dimensions}d",
+                dimensions=dimensions,
                 output_directory=temporary_output_directory,)
 
         if mlir_kernel_generated and non_stateless_kernel_generated:
@@ -896,6 +909,7 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
                 pde_terms=self._solver.pde_terms,
                 stateless=False,
                 output_file_name=f"{self._solver.name}_rusanov{dimensions}d",
+                dimensions=dimensions,
                 output_directory=temporary_output_directory,)
 
         for (target, stateless, language, memory_layout, _) in self._configurations:
@@ -935,7 +949,6 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
                 output_directory=temporary_output_directory,
             )
         
-        #for file_prefix in [f"{self._solver.name}_rusanov2d"]:#, f"{self._solver.name}_rusanov3d"]:
         if stateless_kernel_generated:
             file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}_rusanov{dimensions}d.h"), "a")
             file.write(f"""#include "{self._solver.name}_rusanov{dimensions}d.cpph" """)
@@ -953,6 +966,7 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
                 for optional_pass in passes:
                     if isinstance(optional_pass, IncludeMLIRFunctions):
                         peano4_project.output.makefile.add_mlir_file(os.path.join(kernels_directory, f"{self._solver.name}_rusanov{dimensions}d_{memory_layout.name.lower()}_{target.name.lower()}.mlir"), dslhype.construct_mlir_pipeline(target, passes), optional_pass.input_file)
+                        peano4_project.output.makefile.add_polygeist_file(optional_pass.input_file, f"""mlir-opt -mlir-print-op-generic $< | xdsl-opt -p 'clean-polygeist-functions{{abstract-solver-file="Abstract{self._solver.name}.h"}}'""")
                         include_pass_used = True
                         break
                 if not include_pass_used:
@@ -985,13 +999,22 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         available_terms = ["volumetricSource", "flux", "nonconservativeProduct", "maxEigenvalue"]
 
         if stateless:
-            # Stateless kernels require stateless functions, which are defined in the abstract solver
-            return f"""::{"::".join(self._solver.numerical_scheme.kernel_namespace + dslhype.generate_namespace(language, target, memory_layout))}::{function_name}Stateless<
+            if language == OutputLanguage.CPP:
+                # Stateless kernels require stateless functions, which are defined in the abstract solver
+                return f"""::{"::".join(self._solver.numerical_scheme.kernel_namespace + dslhype.generate_namespace(language, target, memory_layout))}::{function_name}Stateless<
         Abstract{self._solver.name}
     >(
         {"0," if target==Target.Accelerator else ""}
-        {"gpuPatchData" if target==Target.Accelerator else "patchData"}
+        {"temporaryPatchData" if (target==Target.Accelerator or memory_layout==MemoryLayout.AoS_AllFlattened or memory_layout==MemoryLayout.AoS_CellDataFlattened_TemporariesNested)
+        else "patchData"}
     );"""
+            else:
+                return f"""::{"::".join(self._solver.numerical_scheme.kernel_namespace + dslhype.generate_namespace(language, target, memory_layout))}::{function_name}Stateless
+    (
+        {"0," if target==Target.Accelerator else ""}
+        {"temporaryPatchData"}
+    );"""
+
         else:
             # Variants per term the kernel takes: {name: {stateless: PDETerm}}
             variants = {}
