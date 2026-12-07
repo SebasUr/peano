@@ -109,7 +109,11 @@ void exagrype::initialvalues::boostedBlackHole(
 ) {
   static TP::TwoPunctures* twoPunctures = createSingleBlackHole(mass, momentum);
   assertionNumericalEquals2(twoPunctures->target_M_plus, mass, x, t);
-  assertionNumericalEquals2(twoPunctures->par_P_plus[0], momentum[0], x, t);
+  // The static solves TwoPunctures once: a later call with other parameters
+  // would get the first solution
+  for (int d = 0; d < 3; d++) {
+    assertionNumericalEquals3(twoPunctures->par_P_plus[d], momentum[d], d, x, t);
+  }
   ApplyTwoPunctures(Q, x, t, twoPunctures, false);
 }
 
@@ -128,6 +132,10 @@ void exagrype::initialvalues::binaryBlackHole(
   );
   assertionNumericalEquals2(twoPunctures->par_m_plus, bareMass, x, t);
   assertionNumericalEquals2(twoPunctures->par_b, 0.5 * separation, x, t);
+  for (int d = 0; d < 3; d++) {
+    assertionNumericalEquals3(twoPunctures->par_P_plus[d], momentum[d], d, x, t);
+    assertionNumericalEquals3(twoPunctures->par_P_minus[d], -momentum[d], d, x, t);
+  }
   ApplyTwoPunctures(Q, x, t, twoPunctures, false);
 }
 #endif
