@@ -121,6 +121,15 @@ namespace exagrype {
      * grid data reaches 1e-4 to 1e-2 on correct horizons, and with the bound
      * on the spectral residual scaled as the solver's tolerance, i.e.
      * tolerance divided by the smallest mass.
+     *
+     * An individual surface must not reach more than two thirds of the way
+     * to another puncture, else the next attempt runs. On Brill-Lindquist
+     * binaries, the individual horizons reach at most half of the way, and
+     * the finder also converges to surfaces which pass next to the other
+     * puncture, where the data are not resolved. Their area, and hence their
+     * irreducible mass, is far too large. The mass cannot tell them apart,
+     * as close to the other puncture a real individual horizon can also have
+     * more irreducible mass than the binary.
      */
     ::exahype2::ccz4::ahf::AHCommonHorizonSearchOptions makeCommonSearchOptions(
       const std::vector<BlackHole>&                    blackHoles,

@@ -143,9 +143,17 @@ namespace exagrype::horizons::tests::tracking {
           assert(horizon.irreducibleMass > 0.0);
           // Penrose: the outermost horizon of Brill-Lindquist data has at
           // most the ADM mass, the sum of the bare masses. An individual
-          // surface close to the other puncture can have a larger area.
+          // horizon close to the other puncture can have a larger area.
           if (horizon.common or horizon.id.starts_with("common[")) {
             assert(horizon.irreducibleMass < 1.01 * totalMass(truth));
+          } else {
+            // An individual surface stays away from the other puncture
+            const Point& other = truth[horizon.id == "bh0" ? 1 : 0].position;
+            const double towards = ::exahype2::ccz4::ahf::SurfaceRadiusTowards(
+              tracker.previous.at(horizon.id),
+              {other[0], other[1], other[2]}
+            );
+            assert(towards < 2.0 / 3.0 * distance(horizon.centre, other));
           }
           // The box asked for holds it
           assert(collection.wanted >= halfWidthFor(horizon, box, tracker.options.supportInVolumes * h, 0.0, 0.0) - 1e-12);

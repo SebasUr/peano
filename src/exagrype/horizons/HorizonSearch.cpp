@@ -257,6 +257,7 @@ namespace {
     totalMass += blackHole.mass;
     smallestMass = std::min(smallestMass, blackHole.mass);
   }
+  search.individualsExclusionFraction          = 2.0 / 3.0;
   search.candidates.unconditionalAllBlackHoles = tryCommonAlways;
   search.validation.spectralResidualTolerance  = options.tolerance
                                                 / smallestMass;
