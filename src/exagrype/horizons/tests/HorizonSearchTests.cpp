@@ -270,6 +270,8 @@ namespace exagrype::horizons::tests::search {
       assert(search.solver.tolerance == 1e-8);
       assert(std::abs(search.solver.massScale - 0.8) < Tolerance);
       assert(search.lMax == 4);
+      assert(search.individualsExcludeOtherBlackHoles);
+      assert(std::abs(search.individualsExclusionFraction - 2.0 / 3.0) < Tolerance);
 
       // bh0 starts from its previous surface, moved to the new puncture
       assert(search.blackHoles.size() == 2);
@@ -510,6 +512,39 @@ namespace exagrype::horizons::tests::search {
     }
 
     /**
+     * Head-on Brill-Lindquist binary of masses 0.5 at separation 0.25. From
+     * the starting sphere of radius 0.2, the search of bh1 converges to a
+     * surface which passes next to bh0, with M_irr 1.65 instead of 1.00.
+     * Rejected, the next attempt finds the individual horizon, which reaches
+     * less than half of the way to the other puncture. As both have the same
+     * mass, so have their horizons.
+     */
+    void testNoIndividualNextToTheOtherPuncture() {
+      const std::vector<Puncture> binary{{{0.135, 0.003, 0.0}, 0.5}, {{-0.115, 0.003, 0.0}, 0.5}};
+      const Region region = makeRegion(brillLindquist(binary), {0.0, 0.0, 0.0}, 1.2, 3, 10);
+      const std::vector<BlackHole> blackHoles{
+        {.id = "bh0", .position = binary[0].position, .mass = 0.5},
+        {.id = "bh1", .position = binary[1].position, .mass = 0.5}};
+      PreviousSurfaces   previous;
+      const SearchResult result = findHorizons(region, blackHoles, {.lMax = 4}, true, previous);
+
+      assert(result.horizons.size() >= 2);
+      for (int i = 0; i < 2; i++) {
+        const Horizon& horizon = result.horizons[i];
+        assert(horizon.id == blackHoles[i].id and horizon.found);
+        const Point&              other = binary[1 - i].position;
+        const ahf::AHFinderResult& found = previous.at(horizon.id);
+        const double              towards = ahf::SurfaceRadiusTowards(found, {other[0], other[1], other[2]});
+        assert(towards < 0.5 * distance(horizon.centre, other));
+      }
+      assert(std::abs(result.horizons[0].irreducibleMass - result.horizons[1].irreducibleMass) < 0.02);
+      std::cout << "No individual horizon passes next to the other puncture, "
+                   "M_irr = "
+                << result.horizons[0].irreducibleMass << " and "
+                << result.horizons[1].irreducibleMass << std::endl;
+    }
+
+    /**
      * Brill-Lindquist binary with a total mass below 1, where the absolute
      * residual bound rejected a converged common horizon, searched twice:
      * the second search also starts from the previous common surface.
@@ -575,6 +610,7 @@ int main() {
   testMergeCloseGroups();
   testTrackAndGroup();
   testBrillLindquistBinary();
+  testNoIndividualNextToTheOtherPuncture();
   std::cout << "All horizon search tests completed." << std::endl;
   return 0;
 }
