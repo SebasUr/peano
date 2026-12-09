@@ -9,7 +9,7 @@ import peano4.api.dastgen2
 import toolbox.blockstructured.api
 import toolbox.loadbalancing.api.actionsets
 import exahype2.api
-from exahype2.api import Target, OutputLanguage, MemoryLayout, IncludeMLIRFunctions, KernelConfiguration
+from exahype2.api import Target, OutputLanguage, MemoryLayout, IncludeMLIRFunctions, KernelConfiguration, KernelFusion
 from collections import OrderedDict
 
 # This solver is using the rewritten version
@@ -306,7 +306,7 @@ class RusanovWithExplicitEuler(Solver.NumericalScheme):
         self.kernel_namespace = None
         self.max_eigenvalue_kernel_call = None
         self.cfl_constant = cfl_constant
-        self._generator = RusanovWithExplicitEulerGenerator(solver, [(Target.Serial, False, OutputLanguage.CPP, MemoryLayout.AoS_AllNested, [])])
+        self._generator = RusanovWithExplicitEulerGenerator(solver, {KernelFusion.Off: [(Target.Serial, False, OutputLanguage.CPP, MemoryLayout.AoS_AllNested, [])]})
         self.__create_data_structures()
 
     @property
@@ -535,7 +535,7 @@ Patch overlap data
 
 
 class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGenerator):
-    def _initial_conditions_configurations(self) -> list[KernelConfiguration]:
+    def _initial_conditions_configurations(self) -> KernelConfiguration:
         """!
 
         The versions of the initial condition kernel which are to be generated
@@ -551,7 +551,7 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
 
         """
         result = []
-        accelerator_enabled = any([target == Target.Accelerator for (target, _,_,_,_) in self._configurations])
+        accelerator_enabled = any([target == Target.Accelerator for (target, _,_,_,_) in self._configurations[KernelFusion.Off]])
         for pde_term in self._solver.pde_terms:
             if isinstance(pde_term, InitPointWisely):
                 if pde_term.stateless:
@@ -561,7 +561,7 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
                         result.append((Target.Serial, True, OutputLanguage.CPP, MemoryLayout.AoS_AllFlattened, []))
                 else:
                     result.append((Target.Serial, False, OutputLanguage.CPP, MemoryLayout.AoS_AllFlattened, []))
-        return result
+        return { KernelFusion.Off: result }
 
     def construct_output(self, exahype2_project, peano_project, time_step, add_global_tasks=True):
         # The kernels are stateless only if all PDE terms they call are. Otherwise
@@ -574,15 +574,17 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
                 pde_term_stateless_map[term.NAME] = term.stateless
 
         if terms and not all(pde_term_stateless_map.values()):
-            self._configurations = [(target, False, language, layout, passes) for (target, _, language, layout, passes) in self._configurations]
+            self._configurations[KernelFusion.Off] = [(target, False, language, layout, passes) for (target, _, language, layout, passes) in self._configurations[KernelFusion.Off]]
+            self._configurations[KernelFusion.On] = [(target, False, language, layout, passes) for (target, _, language, layout, passes) in self._configurations[KernelFusion.On]]
         # Construct the call first, as it validates the PDE terms' variants
         # Although we may generate multiple definitions for the purpose of benchmarking, we
         # only need one kernel call
-        self._solver.compute_kernel_call = self.__construct_kernel_calls()[0]
+        self._solver.compute_kernel_call = self.__construct_kernel_calls(KernelFusion.Off)[0]
+        self._solver.fused_compute_kernel_call = self.__construct_kernel_calls(KernelFusion.On)[0]
         # The eigenvalue kernel always runs on the host
         self._solver.numerical_scheme.max_eigenvalue_kernel_call = self.__construct_kernel_call(
             Target.Serial,
-            self._configurations[0][1],
+            self._configurations[KernelFusion.Off][0][1],
             OutputLanguage.CPP,
             MemoryLayout.AoS_AllNested,
             function_name=self._solver.numerical_scheme.max_eigenvalue_kernel_function_name,
@@ -654,16 +656,15 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         update_cell_task.use_cell(self._solver._patch_with_halo, peano4.api.taskgraph.Task.DataAccess.READ_AND_DISCARD)
         update_cell_task.use_cell(self._solver._patch,           peano4.api.taskgraph.Task.DataAccess.WRITE)
         
-        if self._configurations[0][2] == OutputLanguage.CPP:
-            if self._configurations[0][0] == Target.Accelerator:
+        if self._configurations[KernelFusion.Off][0][2] == OutputLanguage.CPP:
+            if self._configurations[KernelFusion.Off][0][0] == Target.Accelerator:
                 update_cell_task.add_action_set(
-                    UpdateCellWithDataMovement(
+                    UpdateCellGPU(
                         self._solver,
                         guard=self._solver.grid_selector.createCellGuard(),
-                        temporary_cell_data_structure="::exahype2::CopyCellDataGPU"
                     )
                 )
-            elif self._configurations[0][3] == MemoryLayout.AoS_AllFlattened or self._configurations[0][3] == MemoryLayout.AoS_CellDataFlattened_TemporariesNested:
+            elif self._configurations[KernelFusion.Off][0][3] == MemoryLayout.AoS_AllFlattened or self._configurations[KernelFusion.Off][0][3] == MemoryLayout.AoS_CellDataFlattened_TemporariesNested:
                 update_cell_task.add_action_set(
                     UpdateCellWithDataMovement(
                         self._solver,
@@ -831,7 +832,13 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         stateless_kernel_generated=False
         non_stateless_kernel_generated=False
         mlir_kernel_generated=False
-        for (_, stateless, language, _, _) in self._configurations:
+
+        configuration_set = self._configurations[KernelFusion.Off]
+        for new_configuration in self._configurations[KernelFusion.On]:
+            if new_configuration not in configuration_set:
+                configuration_set.append(new_configuration)
+        
+        for (_, stateless, language, _, _) in configuration_set:
             if stateless:
                 stateless_kernel_generated = True
             else:
@@ -912,7 +919,7 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
                 dimensions=dimensions,
                 output_directory=temporary_output_directory,)
 
-        for (target, stateless, language, memory_layout, _) in self._configurations:
+        for (target, stateless, language, memory_layout, _) in configuration_set:
             cell_data_type = dslhype.construct_cell_data_type(dimensions, target, language, memory_layout)
             dslhype.translate_dslhype_function(
                 solver=self._solver,
@@ -931,7 +938,7 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
                 output_directory=temporary_output_directory,
             )
         # The maximum eigenvalue is a kernel of its own, which always runs on the host
-        for stateless in sorted({stateless for (_, stateless, _, _, _) in self._configurations}):
+        for stateless in sorted({stateless for (_, stateless, _, _, _) in self._configurations[KernelFusion.Off]}):
             cell_data_type = dslhype.construct_cell_data_type(dimensions, Target.Serial, OutputLanguage.CPP, MemoryLayout.AoS_AllNested)
             dslhype.translate_dslhype_function(
                 solver=self._solver,
@@ -960,7 +967,7 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         if non_stateless_kernel_generated or mlir_kernel_generated:
             peano4_project.output.makefile.add_cpp_file(os.path.join(kernels_directory, f"{self._solver.name}_rusanov{dimensions}d.cpp"), generated=True)
 
-        for (target, stateless, language, memory_layout, passes) in self._configurations:
+        for (target, stateless, language, memory_layout, passes) in configuration_set:
             if language == OutputLanguage.MLIR:
                 include_pass_used = False
                 for optional_pass in passes:
@@ -977,10 +984,12 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         file.write(f"""#include "{self._solver.name}_rusanov{dimensions}d.h" """)
         file.close()
 
-    def __construct_kernel_calls(self):
+    def __construct_kernel_calls(self, fusion: KernelFusion):
         kernel_calls = []
-        for (target, stateless, language, memory_layout, _) in self._configurations:
+        for (target, stateless, language, memory_layout, _) in self._configurations[fusion]:
             kernel_calls.append(self.__construct_kernel_call(target, stateless, language, memory_layout))
+        if len(kernel_calls) == 0:
+            kernel_calls.append(None)
         return kernel_calls
 
     def __construct_kernel_call(self, target: Target, stateless: bool, language: OutputLanguage, memory_layout: MemoryLayout, function_name: str = None):

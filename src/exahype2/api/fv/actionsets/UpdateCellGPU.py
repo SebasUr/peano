@@ -48,6 +48,7 @@ class UpdateCellGPU(AbstractFVActionSet):
         """
         AbstractFVActionSet.__init__(self, solver)
         self.guard = guard
+        self.use_persistent_data = False
 
     def get_body_of_operation(self, operation_name):
         result = ""
@@ -78,9 +79,9 @@ class UpdateCellGPU(AbstractFVActionSet):
   {code_to_assemble_kernel_input(solver, "kernelIn", unknowns_in, solver.numerical_scheme.halo_size)}
   {code_to_allocate_kernel_output(solver, "kernelOut")}
   ::exahype2::CellData patchData({kernel_in}, marker.x(), marker.h(), timeStamp, timeStepSize, {kernel_out});
-  ::exahype2::CopyCellDataGPU gpuPatchData(patchData, inputStride, outputStride);
+  ::exahype2::CopyCellDataGPU temporaryPatchData(patchData, inputStride, outputStride);
   {self._solver.compute_kernel_call}
-  gpuPatchData.copyBackAndDestroy();
+  temporaryPatchData.copyBackAndDestroy();
   {code_to_copy_back_kernel_output(solver, "kernelOut", unknowns_out)}
 
 """
