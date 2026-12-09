@@ -23,6 +23,7 @@ def translate_with_sequential(
     graph: Graph,
     identifier: str,
     peano_project: "peano4.api.Project",
+    gpu_persistent_tasks: list[str],
 ) -> List["peano4.api.solversteps.Step"]:
     """!
 
@@ -40,13 +41,14 @@ def translate_with_sequential(
     for a description of the rewrite and of the parameters.
 
     """
-    return _translate(graph, identifier, peano_project, use_fusion=False)
+    return _translate(graph, identifier, peano_project, use_fusion=False, gpu_persistent_tasks=gpu_persistent_tasks)
 
 
 def translate_with_fusion(
     graph: Graph,
     identifier: str,
     peano_project: "peano4.api.Project",
+    gpu_persistent_tasks: list[str],
 ) -> List["peano4.api.solversteps.Step"]:
     """!
 
@@ -65,13 +67,14 @@ def translate_with_fusion(
     for a description of the rewrite and of the parameters.
 
     """
-    return _translate(graph, identifier, peano_project, use_fusion=True)
+    return _translate(graph, identifier, peano_project, use_fusion=True, gpu_persistent_tasks=gpu_persistent_tasks)
 
 
 def translate_with_chains_and_fusion(
     graph: Graph,
     identifier: str,
     peano_project: "peano4.api.Project",
+    gpu_persistent_tasks: list[str],
 ) -> List["peano4.api.solversteps.Step"]:
     """!
 
@@ -89,7 +92,7 @@ def translate_with_chains_and_fusion(
 
     """
     return _translate(
-        graph, identifier, peano_project, use_fusion=True, chain_tasks=True
+        graph, identifier, peano_project, use_fusion=True, chain_tasks=True, gpu_persistent_tasks=gpu_persistent_tasks
     )
 
 
@@ -97,6 +100,7 @@ def translate_with_chains_and_sequential(
     graph: Graph,
     identifier: str,
     peano_project: "peano4.api.Project",
+    gpu_persistent_tasks: list[str],
 ) -> List["peano4.api.solversteps.Step"]:
     """!
 
@@ -108,7 +112,7 @@ def translate_with_chains_and_sequential(
 
     """
     return _translate(
-        graph, identifier, peano_project, use_fusion=False, chain_tasks=True
+        graph, identifier, peano_project, use_fusion=False, chain_tasks=True, gpu_persistent_tasks=gpu_persistent_tasks
     )
 
 
@@ -118,6 +122,7 @@ def _translate(
     peano_project: "peano4.api.Project",
     use_fusion: bool,
     chain_tasks: bool = False,
+    gpu_persistent_tasks: list[str] = [],
 ) -> List["peano4.api.solversteps.Step"]:
     """!
 
@@ -309,7 +314,7 @@ def _translate(
                 user_type_has_toString_method=False,
             )
         )
-        if _spawn_tasks(split_tasks, task_labels) > 0:
+        if _spawn_tasks(split_tasks, task_labels, gpu_persistent_tasks) > 0:
             peano_project.datamodel.add_cell(task_labels)
 
     non_fusable_task_pairs = [
@@ -876,7 +881,7 @@ def _warn_about_unsafe_task(
             )
 
 
-def _spawn_tasks(split_tasks, task_labels: "peano4.api.datamodel.DaStGen2"):
+def _spawn_tasks(split_tasks, task_labels: "peano4.api.datamodel.DaStGen2", gpu_persistent_tasks: list[str]):
     """!
 
     Make the producers spawn tasks and the consumers wait for them, and add
@@ -945,12 +950,25 @@ def _spawn_tasks(split_tasks, task_labels: "peano4.api.datamodel.DaStGen2"):
                     name=children_name, cardinality="ThreePowerD"
                 )
             )
-            task_labels.data.add_attribute(
-                dastgen2.attributes.Integer(name=device_name, initval="-1")
-            )
+            if task.name in gpu_persistent_tasks:
+                task_labels.data.add_attribute(
+                    dastgen2.attributes.Integer(name=device_name, initval="-1")
+                )
             number_of_task_numbers += 1
 
             face_enumerators, vertex_enumerators = _enumerators_used_by(task, task_body)
+            if task.name in gpu_persistent_tasks:
+                producer_action_set = SpawnCellTaskActionSet(
+                    action_set,
+                    task_labels.name,
+                    first_name,
+                    last_name,
+                    children_name,
+                    previous_first_task_attribute_name,
+                    previous_last_task_attribute_name,
+                    face_enumerators,
+                    vertex_enumerators,
+                )
             producer_action_set = SpawnCellTaskActionSet(
                 action_set,
                 task_labels.name,
