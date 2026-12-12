@@ -571,6 +571,12 @@ namespace exagrype::horizons::tests::search {
         const double towards = ahf::SurfaceRadiusTowards(previous.at(horizon.id), {other[0], other[1], other[2]});
         assert(std::abs(towards / distance(horizon.centre, other) - reach[i]) < 0.03);
       }
+      // With lMax 4, the output says why the heavier one was not found
+      PreviousSurfaces   coarse;
+      const SearchResult aliased = findHorizons(region, blackHoles, {.lMax = 4}, false, coarse);
+      assert(not aliased.horizons[0].found and aliased.horizons[1].found);
+      assert(aliased.message.starts_with("bh0: converged (rejected: relative expansion error"));
+      assert(aliased.message.find("bh1:") == std::string::npos);
       std::cout << "The horizons of a binary of mass ratio 4 are found, M_irr = "
                 << result.horizons[0].irreducibleMass << " and "
                 << result.horizons[1].irreducibleMass << std::endl;

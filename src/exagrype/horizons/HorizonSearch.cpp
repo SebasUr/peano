@@ -88,15 +88,32 @@ namespace {
     return horizon;
   }
 
+  /**
+   * Why the search for a horizon failed: the solver's message of each
+   * attempt, why the finder rejected a converged attempt, and why it rejected
+   * a common surface
+   */
   void appendMessages(
     std::string&                                    message,
-    const std::vector<ahf::AHSearchAttemptResult>& attempts
+    const std::string&                              id,
+    const std::vector<ahf::AHSearchAttemptResult>& attempts,
+    const std::vector<std::string>&                 reasons = {}
   ) {
+    if (not message.empty()) {
+      message += " | ";
+    }
+    message += id + ":";
+    std::string separator = " ";
     for (const ahf::AHSearchAttemptResult& attempt : attempts) {
-      if (not message.empty()) {
-        message += " | ";
+      message += separator + attempt.result.solver.message;
+      if (not attempt.rejection.empty()) {
+        message += " (rejected: " + attempt.rejection + ")";
       }
-      message += attempt.result.solver.message;
+      separator = "; ";
+    }
+    for (const std::string& reason : reasons) {
+      message += separator + reason;
+      separator = "; ";
     }
   }
 
@@ -411,7 +428,7 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizon(
       fill(horizon, *found.horizon, found.successfulAttempt);
       recordHorizon(horizon, *found.horizon, previous);
     } else {
-      appendMessages(result.message, found.attempts);
+      appendMessages(result.message, blackHole.id, found.attempts);
       result.leftData = ranOutOfData(found);
     }
   } catch (const std::exception& error) {
@@ -456,6 +473,8 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
       if (target.converged and target.horizon.has_value()) {
         fill(horizon, *target.horizon, target.successfulAttempt);
         recordHorizon(horizon, *target.horizon, previous);
+      } else {
+        appendMessages(result.message, target.id, target.attempts);
       }
       result.horizons.push_back(horizon);
     }
@@ -534,7 +553,12 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
       if (horizon.found) {
         recordHorizon(horizon, *surface, previous);
       } else {
-        appendMessages(result.message, entry.search.attempts);
+        appendMessages(
+          result.message,
+          horizon.id,
+          entry.search.attempts,
+          entry.validation.reasons
+        );
       }
       result.horizons.push_back(horizon);
     }
@@ -543,7 +567,12 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
       if (horizon.found) {
         recordHorizon(horizon, *fromPrevious->search.horizon, previous);
       } else {
-        appendMessages(result.message, fromPrevious->search.attempts);
+        appendMessages(
+          result.message,
+          horizon.id,
+          fromPrevious->search.attempts,
+          fromPrevious->validation.reasons
+        );
       }
       result.horizons.push_back(horizon);
     }

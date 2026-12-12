@@ -23,10 +23,13 @@
  * Sequences of collections, as HorizonTracker runs them, without MPI: track
  * the punctures, merge them, search and size the box with the functions the
  * tracker calls. Every collection checks what must hold whatever the data:
- * finite punctures, merges only of close punctures, no horizon above the
- * mass of the spacetime, no rejected surface as starting point, a common
- * horizon which once found is followed without jumping to another surface,
- * and a box which holds what it found.
+ * finite punctures, merges only of close punctures, one horizon per set of
+ * punctures named after them, no outermost horizon above the mass of the
+ * spacetime, no individual surface beyond its excluded points, no rejected
+ * surface as starting point, a reason in the output for each horizon not
+ * found, a common horizon which once found is followed without jumping to
+ * another surface, and a box which holds what it found. Where the data
+ * resolve all horizons, every black hole has one, its own or a common one.
  *
  * The searches interpolate within the default support of 2.5 volumes. A
  * simulation with several black holes uses 3.6 (CollectRegion), which costs
@@ -199,6 +202,10 @@ namespace exagrype::horizons::tests::tracking {
         }
         if (horizon.validation == "rejected") {
           assert(not horizon.found);
+        }
+        // The output says why a horizon was not found
+        if (not horizon.found) {
+          assert(collection.result.message.find(horizon.id + ":") != std::string::npos);
         }
         if (horizon.id == commonId and horizon.found) {
           followed = true;
