@@ -646,6 +646,38 @@ namespace exagrype::horizons::tests::search {
     }
 
     /**
+     * Review issue: a black hole without an individual horizon, but inside a
+     * found common horizon, does not grow the box
+     */
+    void testCoveredByCommonHorizon() {
+      const std::vector<BlackHole> blackHoles{
+        {.id = "bh0", .position = {0.1, 0.0, 0.0}, .mass = 0.5},
+        {.id = "bh1", .position = {-0.1, 0.0, 0.0}, .mass = 0.5},
+        {.id = "bh2", .position = {2.0, 0.0, 0.0}, .mass = 0.5}};
+      Horizon common{.id = "common[bh0+bh1]", .common = true, .found = true, .centre = {0.0, 0.0, 0.0}, .maxRadius = 0.5};
+      const Horizon third{.id = "bh2", .found = true, .centre = {2.0, 0.0, 0.0}, .maxRadius = 0.25};
+      const double  support = 0.1;
+      const double  covered = requestedHalfWidth({common, third}, blackHoles, {1.0, 0.0, 0.0}, 4.0, support, 0.0, 0.0);
+      assert(std::abs(covered - halfWidthFor(common, {1.0, 0.0, 0.0}, support, 0.0, 0.0)) < Tolerance);
+      assert(covered < 4.0);
+      // Not found, or not around bh1: the box grows
+      common.found = false;
+      assert(requestedHalfWidth({common, third}, blackHoles, {1.0, 0.0, 0.0}, 4.0, support, 0.0, 0.0) >= 5.0);
+      common.found = true;
+      common.id    = "common[bh0+bh2]";
+      assert(requestedHalfWidth({common, third}, blackHoles, {1.0, 0.0, 0.0}, 4.0, support, 0.0, 0.0) >= 5.0);
+      // A merged black hole is covered by a common horizon of its punctures
+      // and more
+      const std::vector<BlackHole> merged{
+        {.id = "common[bh0+bh1]", .position = {0.0, 0.0, 0.0}, .mass = 1.0},
+        {.id = "bh2", .position = {0.3, 0.0, 0.0}, .mass = 0.5}};
+      common.id = "common[bh0+bh1+bh2]";
+      assert(requestedHalfWidth({common}, merged, {0.0, 0.0, 0.0}, 4.0, support, 0.0, 0.0) < 4.0);
+      std::cout << "A black hole inside a common horizon counts as found"
+                << std::endl;
+    }
+
+    /**
      * Brill-Lindquist binary with a total mass below 1, where the absolute
      * residual bound rejected a converged common horizon, searched twice:
      * the second search also starts from the previous common surface.
@@ -714,6 +746,7 @@ int main() {
   testNoIndividualNextToTheOtherPuncture();
   testHorizonsOfUnequalMasses();
   testCommonHorizonIds();
+  testCoveredByCommonHorizon();
   testCommonHorizonOfMergedBlackHole();
   std::cout << "All horizon search tests completed." << std::endl;
   return 0;

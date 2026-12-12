@@ -105,14 +105,29 @@ namespace exagrype::horizons::tests::tracking {
       return result;
     }
 
-    /** What holds after every collection of Brill-Lindquist data */
+    /** Whether a found horizon is the one of the black hole or a common
+     * horizon around all of its punctures */
+    bool covers(const Horizon& horizon, const std::string& blackHole) {
+      return horizon.found
+             and (horizon.id == blackHole
+                  or (horizon.id.starts_with("common[")
+                      and commonHorizonId({horizon.id, blackHole}) == horizon.id));
+    }
+
+    /**
+     * What holds after every collection of Brill-Lindquist data
+     *
+     * @param complete Every black hole has a horizon: its own, or a common
+     *   one around it
+     */
     void checkCollection(
       const Tracker&                    tracker,
       const Tracker::Collection&        collection,
       const std::vector<Puncture>&      truth,
       const Region&                     region,
       const Point&                      box,
-      std::optional<double>&            commonMass
+      std::optional<double>&            commonMass,
+      bool                              complete = false
     ) {
       assert(not collection.skipped);
       const double h = collection.volume;
@@ -199,6 +214,15 @@ namespace exagrype::horizons::tests::tracking {
       if (commonMass.has_value()) {
         assert(followed);
       }
+      if (complete) {
+        for (const BlackHole& blackHole : collection.blackHoles) {
+          assert(std::any_of(
+            collection.result.horizons.begin(),
+            collection.result.horizons.end(),
+            [&](const Horizon& horizon) { return covers(horizon, blackHole.id); }
+          ));
+        }
+      }
       assert(std::isfinite(collection.wanted) and collection.wanted > 0.0);
     }
 
@@ -256,7 +280,7 @@ namespace exagrype::horizons::tests::tracking {
         const Point  box    = {-0.3 * separation, 0.0, 0.0};
         const Region region = makeRegion(brillLindquist(truth), box, halfWidth, 3, 20);
         const Tracker::Collection collection = tracker->collect(region, box, halfWidth);
-        checkCollection(*tracker, collection, truth, region, box, commonMass);
+        checkCollection(*tracker, collection, truth, region, box, commonMass, true);
         // Both individual horizons, not only the common one, and the box
         // does not grow by 25%
         assert(collection.result.horizons[0].id == "bh0" and collection.result.horizons[0].found);
@@ -296,7 +320,7 @@ namespace exagrype::horizons::tests::tracking {
         const std::size_t   before = tracker->groups.size();
         const Region        region = makeRegion(brillLindquist(truth), box, halfWidth, 3, 16);
         const Tracker::Collection collection = tracker->collect(region, box, halfWidth);
-        checkCollection(*tracker, collection, truth, region, box, commonMass);
+        checkCollection(*tracker, collection, truth, region, box, commonMass, true);
         if (tracker->groups.size() == 1 and before > 1) {
           // The merged black hole of all three starts from the common
           // horizon found before

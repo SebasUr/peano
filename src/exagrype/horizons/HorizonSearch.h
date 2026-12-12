@@ -316,7 +316,8 @@ namespace exagrype {
      *
      * Every found horizon has to fit into the box around boxCentre, the
      * centre of the next collection, see halfWidthFor(). If a black hole has
-     * no horizon, the box grows by 25% at least.
+     * no horizon, neither its own nor a common horizon around all of its
+     * punctures, the box grows by 25% at least.
      *
      * @param boxCentre Where the box will be at the next collection, i.e.
      *   after follow moved it. Without follow, it stays where it is, and a

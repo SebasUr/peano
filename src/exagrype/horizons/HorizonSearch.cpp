@@ -190,6 +190,28 @@ namespace {
     return result;
   }
 
+  /** Whether a found horizon is the one of the black hole or a common
+   * horizon around all of its punctures */
+  bool covers(const exagrype::horizons::Horizon& horizon, const std::string& blackHoleId) {
+    if (not horizon.found) {
+      return false;
+    }
+    if (horizon.id == blackHoleId) {
+      return true;
+    }
+    const std::vector<std::string> enclosed = punctureIds(horizon.id);
+    if (enclosed.size() < 2) {
+      return false;
+    }
+    for (const std::string& puncture : punctureIds(blackHoleId)) {
+      if (std::find(enclosed.begin(), enclosed.end(), puncture)
+          == enclosed.end()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   double secondsSince(std::chrono::steady_clock::time_point start) {
     return std::chrono::
       duration<double>(std::chrono::steady_clock::now() - start)
@@ -607,7 +629,7 @@ double exagrype::horizons::requestedHalfWidth(
   for (const BlackHole& blackHole : blackHoles) {
     bool found = false;
     for (const Horizon& horizon : horizons) {
-      found = found or (horizon.found and horizon.id == blackHole.id);
+      found = found or covers(horizon, blackHole.id);
     }
     complete = complete and found;
   }
