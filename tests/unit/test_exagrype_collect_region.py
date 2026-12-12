@@ -124,11 +124,46 @@ def test_box_starts_between_the_black_holes(tmp_path):
         {"black_holes": [(float("nan"), 0.0, 0.0, 1.0)]},
         {"max_half_width": float("nan")},
         {"max_half_width": 0.0},
+        {"time_in_between": float("inf")},
+        {"time_in_between": float("nan")},
+        {"time_in_between": -1.0},
+        {"first_time_stamp": float("nan")},
+        {"first_time_stamp": float("inf")},
+        {"support_in_volumes": 0.0},
+        {"support_in_volumes": float("nan")},
+        {"support_in_volumes": float("inf")},
+        {"lmax": 4.5},
+        {"lmax": True},
+        {"max_puncture_speed": -1.0},
+        {"max_puncture_speed": float("nan")},
+        {"max_puncture_speed": float("inf")},
+        {"min_margin_in_volumes": -1.0},
+        {"min_margin_in_volumes": float("inf")},
+        {"max_retries": -1},
+        {"max_retries": 1.5},
+        {"half_width": "2"},
+        {"black_holes": [(0.0, 0.0, 0.0, float("inf"))]},
     ],
 )
 def test_invalid_arguments_are_rejected(arguments):
     with pytest.raises(ValueError):
         exagrype.api.CollectRegion(_solver(), **arguments)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"first_time_stamp": -1.0},
+        {"support_in_volumes": 3.0},
+        {"max_puncture_speed": 0.0},
+        {"min_margin_in_volumes": 0.0},
+        {"max_retries": 0},
+        {"lmax": 1},
+        {"max_half_width": float("inf")},
+    ],
+)
+def test_valid_edge_arguments_are_accepted(arguments):
+    exagrype.api.CollectRegion(_solver(), **arguments)
 
 
 def test_unbounded_half_width_compiles(tmp_path):

@@ -1,12 +1,27 @@
 # This file is part of the ExaGRyPE project. For conditions of distribution and
 # use, please see the copyright notice at www.peano-framework.org
 import math
+import numbers
 import os
 from typing import Sequence
 
 import peano4.api
 from exahype2.api.Quantities import resolve_quantities
 from exahype2.api.Solver import Solver
+
+
+def _finite(value) -> bool:
+    """! Whether value is a finite real number (a bool is not)"""
+    return (
+        isinstance(value, numbers.Real)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _integer(value) -> bool:
+    """! Whether value is an integer (a bool is not)"""
+    return isinstance(value, numbers.Integral) and not isinstance(value, bool)
 
 
 def _cpp(value) -> str:
@@ -297,29 +312,46 @@ class CollectRegion(Solver.Plotter):
 
         """
         super().__init__(solver, name)
-        if time_in_between <= 0.0:
-            raise ValueError("time_in_between has to be positive")
+        if not _finite(first_time_stamp):
+            raise ValueError("first_time_stamp has to be finite")
+        if not _finite(time_in_between) or time_in_between <= 0.0:
+            raise ValueError("time_in_between has to be positive and finite")
         if len(black_holes) < 1:
             raise ValueError("CollectRegion needs at least one black hole")
         if any(len(bh) != 4 for bh in black_holes):
             raise ValueError("each black hole is given by x, y, z and mass")
         if len(black_holes) > 4:
             raise ValueError("CollectRegion tracks at most four black holes")
-        if lmax < 1:
-            raise ValueError("lmax has to be at least 1")
+        if not _integer(lmax) or lmax < 1:
+            raise ValueError("lmax has to be an integer of at least 1")
+        if support_in_volumes is not None and (
+            not _finite(support_in_volumes) or support_in_volumes <= 0.0
+        ):
+            raise ValueError("support_in_volumes has to be positive and finite")
+        if not _finite(max_puncture_speed) or max_puncture_speed < 0.0:
+            raise ValueError("max_puncture_speed has to be finite and not negative")
+        if not _finite(min_margin_in_volumes) or min_margin_in_volumes < 0.0:
+            raise ValueError("min_margin_in_volumes has to be finite and not negative")
+        if not _integer(max_retries) or max_retries < 0:
+            raise ValueError("max_retries has to be an integer of at least 0")
         if retry and (len(black_holes) > 1 or async_search):
             raise ValueError("retry needs a single black hole and blocking searches")
-        if any(not math.isfinite(float(v)) for bh in black_holes for v in bh):
+        if any(not _finite(v) for bh in black_holes for v in bh):
             raise ValueError("the positions and masses of the black holes have to be finite")
-        if any(float(bh[3]) <= 0.0 for bh in black_holes):
+        if any(bh[3] <= 0.0 for bh in black_holes):
             raise ValueError("the masses of the black holes have to be positive")
-        if not math.isfinite(float(half_width)) or half_width <= 0.0:
+        if not _finite(half_width) or half_width <= 0.0:
             raise ValueError("half_width has to be positive and finite")
         if centre is not None and (
-            len(centre) != 3 or any(not math.isfinite(float(x)) for x in centre)
+            len(centre) != 3 or any(not _finite(x) for x in centre)
         ):
             raise ValueError("centre has to be three finite numbers")
-        if math.isnan(float(max_half_width)) or max_half_width <= 0.0:
+        if (
+            not isinstance(max_half_width, numbers.Real)
+            or isinstance(max_half_width, bool)
+            or math.isnan(max_half_width)
+            or max_half_width <= 0.0
+        ):
             raise ValueError("max_half_width has to be positive (infinity: no limit)")
         self._first_time_stamp = first_time_stamp
         self._time_in_between = time_in_between
