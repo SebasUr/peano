@@ -13,9 +13,11 @@ endif()
 # postprocessing tool and the tests. Its core is part of the ExaGRyPE library
 # as well, so a simulation can run it on the data in memory (horizons/). The
 # snapshot reader (it needs VTK), the postprocessing executable and the tests
-# stay out.
-list(FILTER SOURCES EXCLUDE REGEX "/ahf/(file-input|ahf-postprocess\\.cpp|test/|figures/)")
-list(FILTER HEADERS EXCLUDE REGEX "/ahf/(file-input|ahf-postprocess\\.cpp|test/|figures/)")
+# stay out, and so does every folder inside ahf/, e.g. the tests and a build
+# folder of the standalone build (its CMakeFiles/ hold sources with a main()).
+string(REGEX REPLACE "([][+.*()^$?|\\\\])" "\\\\\\1" SOURCE_DIR_REGEX "${CMAKE_CURRENT_SOURCE_DIR}")
+list(FILTER SOURCES EXCLUDE REGEX "^${SOURCE_DIR_REGEX}/ahf/([^/]+/|file-input|ahf-postprocess\\.cpp)")
+list(FILTER HEADERS EXCLUDE REGEX "^${SOURCE_DIR_REGEX}/ahf/([^/]+/|file-input|ahf-postprocess\\.cpp)")
 # The tests of horizons/ are programs of their own, built by ahf/CMakeLists.txt
 list(FILTER SOURCES EXCLUDE REGEX "/horizons/tests/")
 list(FILTER HEADERS EXCLUDE REGEX "/horizons/tests/")
