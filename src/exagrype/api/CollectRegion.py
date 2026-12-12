@@ -252,7 +252,11 @@ class CollectRegion(Solver.Plotter):
           black holes.
 
         @param lmax: int
-          Highest spherical harmonic degree of the horizon surfaces.
+          Highest spherical harmonic degree of the horizon surfaces. Close
+          binaries of unequal masses need more than 4: the horizon of the
+          heavier black hole stretches towards the other one, and the finder
+          rejects the surface as aliased, e.g. at mass ratio 4 and separation
+          0.3, where it reaches 0.7 of the way. 6 resolves it.
 
         @param support_in_volumes: float or None
           Support radius of the finder's interpolation in volume widths of

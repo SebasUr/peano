@@ -112,14 +112,9 @@ void ValidateAHPhysicalBlackHoles(
 
 std::vector<AHHorizonTarget> MakeIndividualHorizonTargets(
   const std::vector<AHPhysicalBlackHole>& blackHoles,
-  bool excludeOtherBlackHoles,
-  double exclusionFraction
+  bool excludeOtherBlackHoles
 ) {
   ValidateAHPhysicalBlackHoles(blackHoles);
-  if (!(exclusionFraction > 0.0 && exclusionFraction <= 1.0)) {
-    throw std::invalid_argument(
-      "MakeIndividualHorizonTargets: exclusionFraction must lie in (0, 1]");
-  }
   std::vector<AHHorizonTarget> targets;
   targets.reserve(blackHoles.size());
   for (const AHPhysicalBlackHole& blackHole : blackHoles) {
@@ -130,9 +125,11 @@ std::vector<AHHorizonTarget> MakeIndividualHorizonTargets(
         ReferencePoint point = *other.physicalPosition;
         if (blackHole.physicalPosition.has_value()) {
           const ReferencePoint& own = *blackHole.physicalPosition;
-          point = {own.x + exclusionFraction * (point.x - own.x),
-                   own.y + exclusionFraction * (point.y - own.y),
-                   own.z + exclusionFraction * (point.z - own.z)};
+          const double fraction =
+            0.5 * (1.0 + blackHole.mass / (blackHole.mass + other.mass));
+          point = {own.x + fraction * (point.x - own.x),
+                   own.y + fraction * (point.y - own.y),
+                   own.z + fraction * (point.z - own.z)};
         }
         others.push_back(point);
       }

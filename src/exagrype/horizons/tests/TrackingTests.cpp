@@ -146,14 +146,21 @@ namespace exagrype::horizons::tests::tracking {
           // horizon close to the other puncture can have a larger area.
           if (horizon.common or horizon.id.starts_with("common[")) {
             assert(horizon.irreducibleMass < 1.01 * totalMass(truth));
-          } else {
-            // An individual surface stays away from the other puncture
-            const Point& other = truth[horizon.id == "bh0" ? 1 : 0].position;
-            const double towards = ::exahype2::ccz4::ahf::SurfaceRadiusTowards(
-              tracker.previous.at(horizon.id),
-              {other[0], other[1], other[2]}
-            );
-            assert(towards < 2.0 / 3.0 * distance(horizon.centre, other));
+          } else if (not horizon.id.starts_with("common[")) {
+            // An individual surface stays away from the other punctures, see
+            // exahype2::ccz4::ahf::MakeIndividualHorizonTargets()
+            const std::size_t own = std::stoul(horizon.id.substr(2));
+            for (std::size_t j = 0; j < truth.size(); j++) {
+              if (j != own) {
+                const Point& other   = truth[j].position;
+                const double towards = ::exahype2::ccz4::ahf::SurfaceRadiusTowards(
+                  tracker.previous.at(horizon.id),
+                  {other[0], other[1], other[2]}
+                );
+                const double fraction = 0.5 * (1.0 + truth[own].mass / (truth[own].mass + truth[j].mass));
+                assert(towards < fraction * distance(horizon.centre, other));
+              }
+            }
           }
           // The box asked for holds it
           assert(collection.wanted >= halfWidthFor(horizon, box, tracker.options.supportInVolumes * h, 0.0, 0.0) - 1e-12);
@@ -207,6 +214,43 @@ namespace exagrype::horizons::tests::tracking {
       assert(tracker.groups.size() == 1);
       assert(commons >= 3);
       std::cout << "A head-on binary is followed through the merger" << std::endl;
+    }
+
+    /**
+     * Review issue: a binary of mass ratio 4 approaching head-on. The
+     * heavier black hole's horizon reaches up to 0.70 of the way to the
+     * lighter one, beyond a fixed exclusion 2/3 of the way, which rejected
+     * every attempt for it and grew the box at every collection. Both
+     * horizons have to be found at every collection. With lMax 4, the
+     * finder rejects the heavier one's elongated surface as aliased.
+     */
+    void testUnequalMasses() {
+      const SearchOptions   options{.lMax = 6};
+      const double          halfWidth = 0.75;
+      std::optional<double> commonMass;
+      std::optional<Tracker> tracker;
+      for (const double separation : {0.45, 0.3}) {
+        const std::vector<Puncture> truth{
+          {{0.2 * separation, 0.003, 0.0}, 0.8},
+          {{-0.8 * separation, 0.003, 0.0}, 0.2}};
+        if (not tracker.has_value()) {
+          tracker.emplace(truth, options);
+          tracker->tryCommonAlways = false;
+        }
+        const Point  box    = {-0.3 * separation, 0.0, 0.0};
+        const Region region = makeRegion(brillLindquist(truth), box, halfWidth, 3, 20);
+        const Tracker::Collection collection = tracker->collect(region, box, halfWidth);
+        checkCollection(*tracker, collection, truth, region, box, commonMass);
+        // Both individual horizons, not only the common one, and the box
+        // does not grow by 25%
+        assert(collection.result.horizons[0].id == "bh0" and collection.result.horizons[0].found);
+        assert(collection.result.horizons[1].id == "bh1" and collection.result.horizons[1].found);
+        assert(collection.wanted < 1.25 * halfWidth);
+        std::cout << "  separation " << separation << ": M_irr "
+                  << collection.result.horizons[0].irreducibleMass << " and "
+                  << collection.result.horizons[1].irreducibleMass << std::endl;
+      }
+      std::cout << "Both horizons of a binary of mass ratio 4 are followed" << std::endl;
     }
 
     /**
@@ -367,7 +411,8 @@ int main(int argc, char** argv) {
          {"degenerate", testDegenerateCollections},
          {"drift", testDriftWithoutFollow},
          {"head-on", testHeadOnSequence},
-         {"random-binaries", testRandomBinaries}}) {
+         {"random-binaries", testRandomBinaries},
+         {"unequal", testUnequalMasses}}) {
     if (not selected.empty() and std::find(selected.begin(), selected.end(), name) == selected.end()) {
       continue;
     }
@@ -380,7 +425,7 @@ int main(int argc, char** argv) {
   }
   // A misspelt name would otherwise pass without testing anything
   if (not selected.empty() and ran != selected.size()) {
-    std::cerr << "Unknown test name: the tests are degenerate, drift, head-on and random-binaries" << std::endl;
+    std::cerr << "Unknown test name: the tests are degenerate, drift, head-on, random-binaries and unequal" << std::endl;
     return 1;
   }
   std::cout << "All horizon tracking tests completed." << std::endl;

@@ -272,7 +272,6 @@ namespace exagrype::horizons::tests::search {
       assert(std::abs(search.solver.massScale - 0.8) < Tolerance);
       assert(search.lMax == 4);
       assert(search.individualsExcludeOtherBlackHoles);
-      assert(std::abs(search.individualsExclusionFraction - 2.0 / 3.0) < Tolerance);
 
       // bh0 starts from its previous surface, moved to the new puncture
       assert(search.blackHoles.size() == 2);
@@ -546,6 +545,38 @@ namespace exagrype::horizons::tests::search {
     }
 
     /**
+     * Brill-Lindquist binary of mass ratio 4 at separation 0.3. The heavier
+     * black hole's horizon reaches 0.70 of the way to the lighter one, so a
+     * fixed point 2/3 of the way rejected every attempt for it. The excluded
+     * point of the heavier one lies 0.9 of the way, that of the lighter one
+     * 0.6 of the way. Analytic M_irr: 1.065 and 0.467. With lMax 4, the
+     * finder rejects the heavier one's elongated surface as aliased.
+     */
+    void testHorizonsOfUnequalMasses() {
+      const std::vector<Puncture> binary{{{0.07, 0.003, 0.0}, 0.8}, {{-0.23, 0.003, 0.0}, 0.2}};
+      const Region region = makeRegion(brillLindquist(binary), {-0.03, 0.0, 0.0}, 0.75, 3, 20);
+      const std::vector<BlackHole> blackHoles{
+        {.id = "bh0", .position = binary[0].position, .mass = 0.8},
+        {.id = "bh1", .position = binary[1].position, .mass = 0.2}};
+      PreviousSurfaces   previous;
+      const SearchResult result = findHorizons(region, blackHoles, {.lMax = 6}, false, previous);
+
+      const double expected[] = {1.065, 0.467};
+      const double reach[]    = {0.70, 0.13};
+      for (int i = 0; i < 2; i++) {
+        const Horizon& horizon = result.horizons[i];
+        assert(horizon.id == blackHoles[i].id and horizon.found);
+        assert(std::abs(horizon.irreducibleMass - expected[i]) < 0.01 * expected[i]);
+        const Point& other = binary[1 - i].position;
+        const double towards = ahf::SurfaceRadiusTowards(previous.at(horizon.id), {other[0], other[1], other[2]});
+        assert(std::abs(towards / distance(horizon.centre, other) - reach[i]) < 0.03);
+      }
+      std::cout << "The horizons of a binary of mass ratio 4 are found, M_irr = "
+                << result.horizons[0].irreducibleMass << " and "
+                << result.horizons[1].irreducibleMass << std::endl;
+    }
+
+    /**
      * Brill-Lindquist binary with a total mass below 1, where the absolute
      * residual bound rejected a converged common horizon, searched twice:
      * the second search also starts from the previous common surface.
@@ -612,6 +643,7 @@ int main() {
   testTrackAndGroup();
   testBrillLindquistBinary();
   testNoIndividualNextToTheOtherPuncture();
+  testHorizonsOfUnequalMasses();
   std::cout << "All horizon search tests completed." << std::endl;
   return 0;
 }
