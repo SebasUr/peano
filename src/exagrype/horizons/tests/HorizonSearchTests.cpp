@@ -10,6 +10,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 
 
 namespace exagrype::horizons::tests::search {
@@ -48,7 +49,7 @@ namespace exagrype::horizons::tests::search {
       result.meanRadius       = meanRadius;
       result.maxRadius        = 1.1 * meanRadius;
       result.area             = area;
-      result.irreducibleMass  = std::sqrt(area / (16.0 * M_PI));
+      result.irreducibleMass  = std::sqrt(area / (16.0 * std::numbers::pi));
       result.surfaceAvailable = true;
       return result;
     }
