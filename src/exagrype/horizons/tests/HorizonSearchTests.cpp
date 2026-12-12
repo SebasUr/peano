@@ -577,6 +577,75 @@ namespace exagrype::horizons::tests::search {
     }
 
     /**
+     * Review issue: with three black holes, the finder names the common
+     * horizon of a merged black hole and another one after their ids, e.g.
+     * common[bh2+common[bh0+bh1]], but the black hole of all three punctures
+     * is common[bh0+bh1+bh2]. Both have to be the same id.
+     */
+    void testCommonHorizonIds() {
+      assert(commonHorizonId({"bh0", "bh1"}) == "common[bh0+bh1]");
+      assert(commonHorizonId({"bh1", "bh0"}) == "common[bh0+bh1]");
+      assert(commonHorizonId({"common[bh0+bh1]", "bh2"}) == "common[bh0+bh1+bh2]");
+      assert(commonHorizonId({"bh2", "common[bh0+bh1]"}) == "common[bh0+bh1+bh2]");
+      assert(commonHorizonId({"common[bh1+bh3]", "common[bh0+bh2]"}) == "common[bh0+bh1+bh2+bh3]");
+      const std::vector<Point> positions{{0.0, 0.0, 0.0}, {0.01, 0.0, 0.0}, {0.02, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+      const std::vector<double> masses{0.25, 0.25, 0.25, 0.25};
+      const std::vector<BlackHole> two = blackHolesOfGroups({{0, 1}, {2}}, positions, masses);
+      const std::vector<BlackHole> one = blackHolesOfGroups({{0, 1, 2}}, positions, masses);
+      assert(commonHorizonId({two[0].id, two[1].id}) == one[0].id);
+
+      // A catalogue entry of the finder enters the output with that id
+      ahf::AHCommonHorizonCatalogueEntry entry = commonEntry(true, Status::FullyValidated);
+      entry.memberIds = {"bh2", "common[bh0+bh1]"};
+      entry.id        = ahf::MakeCommonHorizonId(entry.memberIds);
+      assert(entry.id != one[0].id);
+      PreviousSurfaces previous;
+      const Horizon    horizon = commonHorizon(entry);
+      recordHorizon(horizon, *entry.search.horizon, previous);
+      assert(horizon.id == one[0].id and previous.contains(one[0].id));
+      std::cout << "Common horizons have the ids of their punctures" << std::endl;
+    }
+
+    /**
+     * Two merged punctures and a third black hole, searched twice: the
+     * second search also starts from the common horizon of all three, which
+     * the first one stored as common[bh0+bh1+bh2]
+     */
+    void testCommonHorizonOfMergedBlackHole() {
+      const std::vector<Puncture> punctures{
+        {{0.02, 0.003, 0.0}, 0.3}, {{0.0, 0.003, 0.0}, 0.3}, {{0.01, 0.303, 0.0}, 0.4}};
+      const Region region = makeRegion(brillLindquist(punctures), {0.0, 0.1, 0.0}, 1.2, 3, 16);
+      const std::vector<BlackHole> blackHoles = blackHolesOfGroups(
+        {{0, 1}, {2}},
+        {punctures[0].position, punctures[1].position, punctures[2].position},
+        {0.3, 0.3, 0.4}
+      );
+      const std::string all = "common[bh0+bh1+bh2]";
+      const SearchOptions options{.lMax = 4};
+      PreviousSurfaces    previous;
+      const auto commonOfAll = [&](const SearchResult& result) {
+        const Horizon* found = nullptr;
+        for (const Horizon& horizon : result.horizons) {
+          assert(horizon.id.find("common[", 1) == std::string::npos);
+          if (horizon.id == all) {
+            assert(found == nullptr);
+            found = &horizon;
+          }
+        }
+        assert(found != nullptr and found->found);
+        return *found;
+      };
+      const Horizon first = commonOfAll(findHorizons(region, blackHoles, options, true, previous));
+      assert(previous.contains(all));
+      const Horizon second = commonOfAll(findHorizons(region, blackHoles, options, true, previous));
+      assert(second.attempts > first.attempts);
+      assert(std::abs(second.irreducibleMass - first.irreducibleMass) < 1e-4);
+      std::cout << "The common horizon of a merged black hole and a third one is "
+                   "followed from its surface, M_irr = "
+                << second.irreducibleMass << std::endl;
+    }
+
+    /**
      * Brill-Lindquist binary with a total mass below 1, where the absolute
      * residual bound rejected a converged common horizon, searched twice:
      * the second search also starts from the previous common surface.
@@ -644,6 +713,8 @@ int main() {
   testBrillLindquistBinary();
   testNoIndividualNextToTheOtherPuncture();
   testHorizonsOfUnequalMasses();
+  testCommonHorizonIds();
+  testCommonHorizonOfMergedBlackHole();
   std::cout << "All horizon search tests completed." << std::endl;
   return 0;
 }

@@ -156,7 +156,8 @@ namespace exagrype {
      * How a common horizon of the finder's catalogue enters the output and
      * the next searches
      *
-     * The horizon carries the surface and the validation in any case, but
+     * The horizon has the id commonHorizonId() of the entry's members. It
+     * carries the surface and the validation in any case, but
      * it is found only if the search converged and the finder did not reject
      * the surface. A rejected surface, e.g. one of the individual horizons,
      * would else count for the size of the box, and after a merger it would
@@ -166,6 +167,17 @@ namespace exagrype {
     Horizon commonHorizon(
       const ::exahype2::ccz4::ahf::AHCommonHorizonCatalogueEntry& entry
     );
+
+    /**
+     * Id of the common horizon of black holes, built from their punctures
+     *
+     * A merged black hole has the id of its punctures' common horizon, e.g.
+     * common[bh0+bh1], see blackHolesOfGroups(). Its common horizon with bh2
+     * is common[bh0+bh1+bh2], the id the black hole gets once bh2 merges too,
+     * so that it starts from this surface. The finder would name it
+     * common[bh2+common[bh0+bh1]].
+     */
+    std::string commonHorizonId(const std::vector<std::string>& blackHoleIds);
 
     /** Store a found horizon as starting point of the next search */
     void recordHorizon(

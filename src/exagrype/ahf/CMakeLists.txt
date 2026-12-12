@@ -292,7 +292,7 @@ if(ENABLE_CCZ4_AHF_TESTS)
     add_test(NAME horizons-horizon-search-tests COMMAND horizons-horizon-search-tests)
     # One ctest per tracking test, so that ctest --parallel runs them together
     set(HORIZONS_TESTS horizons-punctures-tests horizons-horizon-search-tests)
-    foreach(case IN ITEMS degenerate drift head-on random-binaries unequal)
+    foreach(case IN ITEMS degenerate drift head-on random-binaries three unequal)
       add_test(NAME horizons-tracking-${case}-tests COMMAND horizons-tracking-tests ${case})
       list(APPEND HORIZONS_TESTS horizons-tracking-${case}-tests)
     endforeach()

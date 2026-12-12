@@ -168,6 +168,28 @@ namespace {
     return result;
   }
 
+  /** The punctures of a black hole or horizon id, e.g. bh0 and bh1 of
+   * common[bh0+bh1] */
+  std::vector<std::string> punctureIds(const std::string& id) {
+    const std::string prefix = "common[";
+    if (not id.starts_with(prefix) or not id.ends_with("]")) {
+      return {id};
+    }
+    const std::string members = id.substr(
+      prefix.size(),
+      id.size() - prefix.size() - 1
+    );
+    std::vector<std::string> result;
+    std::size_t              begin = 0;
+    for (std::size_t end = members.find('+'); end != std::string::npos;
+         end              = members.find('+', begin)) {
+      result.push_back(members.substr(begin, end - begin));
+      begin = end + 1;
+    }
+    result.push_back(members.substr(begin));
+    return result;
+  }
+
   double secondsSince(std::chrono::steady_clock::time_point start) {
     return std::chrono::
       duration<double>(std::chrono::steady_clock::now() - start)
@@ -288,12 +310,24 @@ exagrype::horizons::Horizon exagrype::horizons::commonHorizon(
   const bool converged = entry.search.converged
                          and entry.search.horizon.has_value();
   return makeCommonHorizon(
-    entry.id,
+    commonHorizonId(entry.memberIds),
     converged ? &*entry.search.horizon : nullptr,
     entry.search.successfulAttempt,
     entry.search.attempts.size(),
     entry.validation.status
   );
+}
+
+
+std::string exagrype::horizons::commonHorizonId(
+  const std::vector<std::string>& blackHoleIds
+) {
+  std::vector<std::string> punctures;
+  for (const std::string& id : blackHoleIds) {
+    const std::vector<std::string> members = punctureIds(id);
+    punctures.insert(punctures.end(), members.begin(), members.end());
+  }
+  return ahf::MakeCommonHorizonId(punctures);
 }
 
 
@@ -412,7 +446,7 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
       for (const BlackHole& blackHole : blackHoles) {
         ids.push_back(blackHole.id);
       }
-      allId                     = ahf::MakeCommonHorizonId(ids);
+      allId                     = commonHorizonId(ids);
       const std::size_t modes   = ahf::BuildSpectralBasis(options.lMax).nModes;
       const auto        surface = previous.find(allId);
       if (surface != previous.end()
@@ -453,7 +487,7 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
       const ahf::AHFinderResult* surface = horizon.found
                                              ? &*entry.search.horizon
                                              : nullptr;
-      if (fromPrevious.has_value() and entry.id == allId) {
+      if (fromPrevious.has_value() and horizon.id == allId) {
         allPlanned = true;
         const std::optional<ahf::AHCommonHorizonValidationStatus> planned
           = entry.search.horizon.has_value()

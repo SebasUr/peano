@@ -105,7 +105,7 @@ namespace exagrype::horizons::tests::tracking {
       return result;
     }
 
-    /** What holds after every collection of a Brill-Lindquist binary */
+    /** What holds after every collection of Brill-Lindquist data */
     void checkCollection(
       const Tracker&                    tracker,
       const Tracker::Collection&        collection,
@@ -121,19 +121,33 @@ namespace exagrype::horizons::tests::tracking {
       }
       // Separate groups only while the punctures are apart, one group once
       // they came closer than two volumes
-      if (tracker.groups.size() == 2) {
+      if (tracker.groups.size() == truth.size()) {
         for (std::size_t i = 0; i < truth.size(); i++) {
           assert(distance(tracker.positions[i], truth[i].position) < h);
         }
       }
-      if (distance(truth[0].position, truth[1].position) < 1.5 * h) {
-        assert(tracker.groups.size() == 1);
-      }
-      if (distance(truth[0].position, truth[1].position) > 2.5 * h) {
-        assert(tracker.groups.size() == 2);
+      if (truth.size() == 2) {
+        if (distance(truth[0].position, truth[1].position) < 1.5 * h) {
+          assert(tracker.groups.size() == 1);
+        }
+        if (distance(truth[0].position, truth[1].position) > 2.5 * h) {
+          assert(tracker.groups.size() == 2);
+        }
       }
 
-      const std::string commonId = "common[bh0+bh1]";
+      std::vector<std::string> punctures;
+      for (std::size_t i = 0; i < truth.size(); i++) {
+        punctures.push_back("bh" + std::to_string(i));
+      }
+      const std::string commonId = commonHorizonId(punctures);
+      // One horizon per set of punctures, named after the punctures
+      for (std::size_t i = 0; i < collection.result.horizons.size(); i++) {
+        const std::string& id = collection.result.horizons[i].id;
+        assert(id.find("common[", 1) == std::string::npos);
+        for (std::size_t j = 0; j < i; j++) {
+          assert(collection.result.horizons[j].id != id);
+        }
+      }
       bool              followed = false;
       for (const Horizon& horizon : collection.result.horizons) {
         // Only found horizons are starting points, with their own surface
@@ -141,10 +155,12 @@ namespace exagrype::horizons::tests::tracking {
           assert(tracker.previous.contains(horizon.id));
           assert(std::abs(tracker.previous.at(horizon.id).area - horizon.area) < 1e-12 * horizon.area);
           assert(horizon.irreducibleMass > 0.0);
-          // Penrose: the outermost horizon of Brill-Lindquist data has at
-          // most the ADM mass, the sum of the bare masses. An individual
-          // horizon close to the other puncture can have a larger area.
-          if (horizon.common or horizon.id.starts_with("common[")) {
+          // Penrose: the outermost horizon of Brill-Lindquist data, around
+          // all punctures, has at most the ADM mass, the sum of the bare
+          // masses. A horizon close to another puncture, e.g. an individual
+          // one or the one of two merged punctures next to a third one, can
+          // have a larger area.
+          if (horizon.id == commonId) {
             assert(horizon.irreducibleMass < 1.01 * totalMass(truth));
           } else if (not horizon.id.starts_with("common[")) {
             // An individual surface stays away from the other punctures, see
@@ -251,6 +267,53 @@ namespace exagrype::horizons::tests::tracking {
                   << collection.result.horizons[1].irreducibleMass << std::endl;
       }
       std::cout << "Both horizons of a binary of mass ratio 4 are followed" << std::endl;
+    }
+
+    /**
+     * Review issue: three black holes, of which two merge first. The common
+     * horizon of all three is then searched for as the common horizon of the
+     * merged black hole and the third one, and has to be stored under the id
+     * the black hole of all three punctures gets, so that this black hole
+     * starts from it once the third one merges too.
+     */
+    void testThreeBlackHoles() {
+      const SearchOptions   options{.lMax = 4};
+      const Point           box       = {0.0, 0.1, 0.0};
+      const double          halfWidth = 1.2;
+      const std::string     all       = "common[bh0+bh1+bh2]";
+      std::optional<double> commonMass;
+      std::optional<Tracker> tracker;
+      bool                   foundBefore = false;
+      for (const auto& [a, b] : std::initializer_list<std::pair<double, double>>{
+             {0.15, 0.6}, {0.02, 0.45}, {0.01, 0.3}, {0.007, 0.17}, {0.005, 0.08}, {0.004, 0.03}}) {
+        const std::vector<Puncture> truth{
+          {{a + 0.01, 0.003, 0.0}, 0.3},
+          {{-a + 0.01, 0.003, 0.0}, 0.3},
+          {{0.01, b + 0.003, 0.0}, 0.4}};
+        if (not tracker.has_value()) {
+          tracker.emplace(truth, options);
+        }
+        const std::size_t   before = tracker->groups.size();
+        const Region        region = makeRegion(brillLindquist(truth), box, halfWidth, 3, 16);
+        const Tracker::Collection collection = tracker->collect(region, box, halfWidth);
+        checkCollection(*tracker, collection, truth, region, box, commonMass);
+        if (tracker->groups.size() == 1 and before > 1) {
+          // The merged black hole of all three starts from the common
+          // horizon found before
+          assert(foundBefore);
+          assert(collection.blackHoles.size() == 1 and collection.blackHoles[0].id == all);
+          const Horizon& merged = collection.result.horizons[0];
+          assert(merged.id == all and merged.found and merged.attempt == 0);
+        }
+        if (tracker->groups.size() > 1 and tracker->previous.contains(all)) {
+          foundBefore = true;
+        }
+        std::cout << "  a = " << a << ", b = " << b << ": " << tracker->groups.size()
+                  << " black hole(s), common M_irr "
+                  << (commonMass.has_value() ? *commonMass : NaN) << std::endl;
+      }
+      assert(tracker->groups.size() == 1);
+      std::cout << "Three black holes are followed through two mergers" << std::endl;
     }
 
     /**
@@ -412,6 +475,7 @@ int main(int argc, char** argv) {
          {"drift", testDriftWithoutFollow},
          {"head-on", testHeadOnSequence},
          {"random-binaries", testRandomBinaries},
+         {"three", testThreeBlackHoles},
          {"unequal", testUnequalMasses}}) {
     if (not selected.empty() and std::find(selected.begin(), selected.end(), name) == selected.end()) {
       continue;
@@ -425,7 +489,7 @@ int main(int argc, char** argv) {
   }
   // A misspelt name would otherwise pass without testing anything
   if (not selected.empty() and ran != selected.size()) {
-    std::cerr << "Unknown test name: the tests are degenerate, drift, head-on, random-binaries and unequal" << std::endl;
+    std::cerr << "Unknown test name: the tests are degenerate, drift, head-on, random-binaries, three and unequal" << std::endl;
     return 1;
   }
   std::cout << "All horizon tracking tests completed." << std::endl;
