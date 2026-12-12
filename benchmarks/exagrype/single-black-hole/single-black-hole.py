@@ -75,6 +75,7 @@ import toolbox.loadbalancing.api.strategies.SplitTrees as SplitTrees
 import toolbox.loadbalancing.api.strategies.Decomposition as Decomposition
 import toolbox.loadbalancing.api.strategies.MultiscaleTreeTopology as MultiscaleTreeTopology
 import toolbox.loadbalancing.api.output.Hardcoded as Hardcoded
+from toolbox.loadbalancing.api.strategies.SplitPlan import extract_split_plan
 
 
 EnforceModes = {
@@ -545,8 +546,14 @@ def create_load_balancing(arguments):
             arguments.multiscale_tree_topology
         ],
     )
+    # On adaptive meshes, the decomposition can yield fewer trees than the
+    # --trees requested (it cannot cut every chunk): the plan only holds the
+    # trees which receive cells. The ranks are assigned to these.
+    actual_trees = max((split.target for split in extract_split_plan(tree)), default=0) + 1
+    if actual_trees != arguments.trees:
+        print(f"The decomposition yields {actual_trees} trees, not the {arguments.trees} requested")
     destination_ranks = Hardcoded.assign_trees_to_ranks_round_Robin(
-        number_of_subtrees=tree.number_of_subtrees, max_ranks=1
+        number_of_subtrees=actual_trees, max_ranks=1
     )
     configuration, _ = Hardcoded.create_constructor_initialisation_string(
         tree, destination_ranks
