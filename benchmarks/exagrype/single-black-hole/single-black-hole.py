@@ -492,6 +492,7 @@ def read_mesh_file(arguments):
         dimensions=3,
         domain_offset=[-arguments.domain_size / 2.0] * 3,
         domain_size=[arguments.domain_size] * 3,
+        merge_subtrees=True,
     )
 
 

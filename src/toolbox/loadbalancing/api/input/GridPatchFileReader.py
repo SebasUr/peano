@@ -188,6 +188,11 @@ def GridPatchFileReader(name=None, file_path=None, dimensions=None, domain_offse
 	
 	## Arguments:
 
+	@param merge_subtrees: bool
+	  Treat the mesh of all files as the mesh of one tree (tree 0), i.e. forget which tree
+	  of the run which wrote the file owned which cell. Use it if the mesh is the input of an
+	  offline decomposition into another number of trees than the run had.
+
 	@param name: str, optional
 	  Descriptive name for the resulting tree.
 	  If not provided, a deterministic default name is generated.
@@ -395,7 +400,7 @@ def _is_snapshot_file(file_name):
 	return False
 
 
-def GridPatchIndexFileReader(index_file=None, snapshot=LAST_SNAPSHOT, name=None, dimensions=None, domain_offset=None, domain_size=None):
+def GridPatchIndexFileReader(index_file=None, snapshot=LAST_SNAPSHOT, name=None, dimensions=None, domain_offset=None, domain_size=None, merge_subtrees=False):
 	"""!
 	Read one snapshot of a Peano patch index file into a Tree.
 
@@ -465,6 +470,13 @@ def GridPatchIndexFileReader(index_file=None, snapshot=LAST_SNAPSHOT, name=None,
 			for patch in attributes.cell_data:
 				size_group[" ".join(f"{x:.6e}" for x in patch.size)].append(" ".join(f"{x:.6e}" for x in patch.offset))
 		size_groups.append(size_group)
+
+	if merge_subtrees:
+		merged = defaultdict(list)
+		for size_group in size_groups:
+			for size, offsets in size_group.items():
+				merged[size].extend(offsets)
+		size_groups = [merged]
 
 	if dimensions not in [2, 3]:
 		raise ValueError(f"dimensions must be 2 or 3, got {dimensions}")
