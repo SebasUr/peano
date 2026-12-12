@@ -64,7 +64,8 @@ namespace {
   }
 
   TP::TwoPunctures* createBinaryBlackHole(
-    double                              bareMass,
+    double                              bareMassPlus,
+    double                              bareMassMinus,
     double                              separation,
     const tarch::la::Vector<3, double>& momentum
   ) {
@@ -75,8 +76,8 @@ namespace {
     result->center_offset[1] = 0.0;
     result->center_offset[2] = 0.0;
     result->give_bare_mass   = true;
-    result->par_m_plus       = bareMass;
-    result->par_m_minus      = bareMass;
+    result->par_m_plus       = bareMassPlus;
+    result->par_m_minus      = bareMassMinus;
     clearMomentaAndSpins(result);
     for (int d = 0; d < 3; d++) {
       result->par_P_plus[d]  = momentum[d];
@@ -121,16 +122,19 @@ void exagrype::initialvalues::binaryBlackHole(
   double* __restrict__ Q,
   const tarch::la::Vector<Dimensions, double>& x,
   double                                       t,
-  double                                       bareMass,
+  double                                       bareMassPlus,
+  double                                       bareMassMinus,
   double                                       separation,
   const tarch::la::Vector<3, double>&          momentum
 ) {
   static TP::TwoPunctures* twoPunctures = createBinaryBlackHole(
-    bareMass,
+    bareMassPlus,
+    bareMassMinus,
     separation,
     momentum
   );
-  assertionNumericalEquals2(twoPunctures->par_m_plus, bareMass, x, t);
+  assertionNumericalEquals2(twoPunctures->par_m_plus, bareMassPlus, x, t);
+  assertionNumericalEquals2(twoPunctures->par_m_minus, bareMassMinus, x, t);
   assertionNumericalEquals2(twoPunctures->par_b, 0.5 * separation, x, t);
   for (int d = 0; d < 3; d++) {
     assertionNumericalEquals3(twoPunctures->par_P_plus[d], momentum[d], d, x, t);

@@ -30,4 +30,13 @@ def test_binary_black_hole_passes_masses_separation_and_momentum():
         )
     )
     assert "::exagrype::initialvalues::binaryBlackHole(" in implementation
-    assert "Q, x, 0.0, 0.5, 8.0, {0.0, 0.1, 0.0}" in implementation
+    assert "Q, x, 0.0, 0.5, 0.5, 8.0, {0.0, 0.1, 0.0}" in " ".join(implementation.split())
+
+
+def test_binary_black_hole_of_unequal_masses():
+    implementation = _implementation(
+        exagrype.api.initialvalues.binary_black_hole(
+            bare_mass=0.6, separation=1.0, bare_mass_minus=0.3
+        )
+    )
+    assert "Q, x, 0.0, 0.6, 0.3, 1.0, {0.0, 0.0, 0.0}" in " ".join(implementation.split())

@@ -98,7 +98,7 @@ namespace exagrype {
     );
 
     /**
-     * Two black holes of the same bare mass at (+-separation/2, 0, 0)
+     * Two black holes at (+-separation/2, 0, 0)
      *
      * TwoPunctures with fixed bare masses (give_bare_mass), par_b =
      * separation/2 and no centre offset. Without momentum, this is
@@ -109,15 +109,19 @@ namespace exagrype {
      * problem upon the first call only, so all calls have to use the same
      * parameters.
      *
-     * @param bareMass   Bare mass of each puncture (par_m_plus, par_m_minus).
-     * @param separation Coordinate distance of the two punctures.
-     * @param momentum   Linear momentum of the puncture at +separation/2.
+     * @param bareMassPlus  Bare mass of the puncture at +separation/2
+     *   (par_m_plus).
+     * @param bareMassMinus Bare mass of the puncture at -separation/2
+     *   (par_m_minus).
+     * @param separation    Coordinate distance of the two punctures.
+     * @param momentum      Linear momentum of the puncture at +separation/2.
      */
     void binaryBlackHole(
       double* __restrict__ Q,
       const tarch::la::Vector<Dimensions, double>& x,
       double                                       t,
-      double                                       bareMass,
+      double                                       bareMassPlus,
+      double                                       bareMassMinus,
       double                                       separation,
       const tarch::la::Vector<3, double>&          momentum
     );

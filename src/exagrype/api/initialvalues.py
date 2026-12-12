@@ -179,11 +179,14 @@ def boosted_black_hole(
 
 
 def binary_black_hole(
-    bare_mass: float = 0.46477, separation: float = 2.0, momentum=(0.0, 0.0, 0.0)
+    bare_mass: float = 0.46477,
+    separation: float = 2.0,
+    momentum=(0.0, 0.0, 0.0),
+    bare_mass_minus: float = None,
 ) -> exahype2.api.InitPointWisely:
     """!
 
-    Two black holes of the same bare mass at (+-separation/2, 0, 0)
+    Two black holes at (+-separation/2, 0, 0)
 
     TwoPunctures with fixed bare masses, @see
     exagrype::initialvalues::binaryBlackHole(). Without momentum, this is
@@ -191,7 +194,8 @@ def binary_black_hole(
     apparent-horizon finder's integration test (bare masses 0.46477).
 
     @param bare_mass: float
-      Bare mass of each black hole.
+      Bare mass of the black hole at +separation/2, and of the other one if
+      bare_mass_minus is None.
 
     @param separation: float
       Coordinate distance of the two punctures.
@@ -200,12 +204,18 @@ def binary_black_hole(
       Linear momentum of the puncture at +separation/2. The other puncture
       gets the opposite momentum.
 
+    @param bare_mass_minus: float or None
+      Bare mass of the black hole at -separation/2. None: bare_mass.
+
     """
+    if bare_mass_minus is None:
+        bare_mass_minus = bare_mass
     return exahype2.api.InitPointWisely(
         implementation=f"""
 #ifdef UseGSL
   ::exagrype::initialvalues::binaryBlackHole(
-    Q, x, 0.0, {float(bare_mass)!r}, {float(separation)!r}, {_vector(momentum)}
+    Q, x, 0.0, {float(bare_mass)!r}, {float(bare_mass_minus)!r}, {float(separation)!r},
+    {_vector(momentum)}
   );
 #else
 #error "exagrype.api.initialvalues.binary_black_hole() requires TwoPunctures: configure Peano with --with-gsl (or -DWITH_GSL=ON)"

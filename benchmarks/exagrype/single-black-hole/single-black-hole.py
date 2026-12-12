@@ -66,6 +66,7 @@ them. Pass 0 to switch either kind off.
 """
 
 import argparse
+import math
 import os
 
 import peano4.api
@@ -342,6 +343,12 @@ def parse_arguments():
         default=0.46477,
         help="Bare mass of each black hole of --binary-separation (default: the data sets of the finder's integration test).",
     )
+    ahf.add_argument(
+        "--binary-mass-ratio",
+        type=float,
+        default=1.0,
+        help="Ratio q of the bare masses of the black holes at +D/2 and -D/2 of --binary-separation. They keep the sum 2 times --binary-bare-mass, i.e. they are 2q/(1+q) and 2/(1+q) times --binary-bare-mass.",
+    )
 
     balancing = parser.add_argument_group("load balancing")
     balancing.add_argument(
@@ -484,6 +491,8 @@ def parse_arguments():
         arguments.boost != 0.0 or arguments.binary_separation > 0.0
     ):
         parser.error("--initial-data flat excludes --boost and --binary-separation")
+    if not math.isfinite(arguments.binary_mass_ratio) or arguments.binary_mass_ratio <= 0.0:
+        parser.error("--binary-mass-ratio has to be positive and finite")
     if arguments.ahf_retry and (arguments.ahf_async or arguments.binary_separation > 0.0):
         parser.error("--ahf-retry needs a single black hole and no --ahf-async")
     return arguments
@@ -493,11 +502,21 @@ def black_holes(arguments):
     """! x, y, z and mass of each black hole at the start"""
     if arguments.binary_separation > 0.0:
         x = 0.5 * arguments.binary_separation
+        plus, minus = binary_bare_masses(arguments)
         return [
-            (x, 0.0, 0.0, arguments.binary_bare_mass),
-            (-x, 0.0, 0.0, arguments.binary_bare_mass),
+            (x, 0.0, 0.0, plus),
+            (-x, 0.0, 0.0, minus),
         ]
     return [(0.0, 0.0, 0.0, arguments.mass)]
+
+
+def binary_bare_masses(arguments):
+    """! Bare masses of the black holes at +D/2 and -D/2"""
+    q = arguments.binary_mass_ratio
+    return (
+        2.0 * q / (1.0 + q) * arguments.binary_bare_mass,
+        2.0 / (1.0 + q) * arguments.binary_bare_mass,
+    )
 
 
 def create_numerical_scheme(solver, arguments):
@@ -767,9 +786,11 @@ def main():
     if arguments.initial_data == "flat":
         initial_values = exagrype.api.initialvalues.flat()
     elif arguments.binary_separation > 0.0:
+        plus, minus = binary_bare_masses(arguments)
         initial_values = exagrype.api.initialvalues.binary_black_hole(
-            bare_mass=arguments.binary_bare_mass,
+            bare_mass=plus,
             separation=arguments.binary_separation,
+            bare_mass_minus=minus,
         )
     elif arguments.boost != 0.0:
         initial_values = exagrype.api.initialvalues.boosted_black_hole(

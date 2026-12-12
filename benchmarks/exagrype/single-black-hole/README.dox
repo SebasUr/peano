@@ -263,7 +263,7 @@ group "in-memory horizon finder" of `--help` steer the search:
 | `--ahf-max-puncture-speed` | ignore jumps of the minimum of phi which the black hole cannot have made |
 | `--ahf-async` | the finder runs in the background while the simulation goes on |
 | `--boost` | the black hole gets a linear momentum along x, i.e. it moves through the mesh |
-| `--binary-separation`, `--binary-bare-mass`, `--ahf-common-always` | two black holes: individual and common horizons |
+| `--binary-separation`, `--binary-bare-mass`, `--binary-mass-ratio`, `--ahf-common-always` | two black holes: individual and common horizons |
 | `--amr-follow` | the refinement of `--amr-levels` follows the punctures the finder tracks |
 
 `horizons-CCZ4-timing.csv` records how long each search blocked the simulation. The design decisions behind the
