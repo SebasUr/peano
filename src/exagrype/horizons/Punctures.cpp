@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 
 namespace {
@@ -76,6 +77,35 @@ namespace {
       );
     }
     return patch->values[((i[2] * n + i[1]) * n + i[0]) * Fields + Phi];
+  }
+
+  /**
+   * Descend from a volume along its neighbours to a minimum of phi: each
+   * step lowers phi, so the descent ends. Non-finite volumes do not take
+   * part.
+   */
+  Volume descend(const Region& region, Volume volume) {
+    bool moved = true;
+    while (moved) {
+      moved       = false;
+      Volume best = volume;
+      for (int d = 0; d < 3; d++) {
+        for (const double sign : {-1.0, 1.0}) {
+          Point next = volume.centre;
+          next[d] += sign * volume.size;
+          const std::optional<Volume> neighbour = volumeAt(region, next);
+          if (neighbour.has_value() and std::isfinite(neighbour->phi)
+              and neighbour->phi < best.phi) {
+            best = *neighbour;
+          }
+        }
+      }
+      if (best.phi < volume.phi) {
+        volume = best;
+        moved  = true;
+      }
+    }
+    return volume;
   }
 
   double distance(const Point& a, const Point& b) {
@@ -153,36 +183,34 @@ std::optional<exagrype::horizons::Point> exagrype::horizons::
 
   // The minimum within the window need not be one of the region: the
   // puncture may have just left the window, or the window holds the slope
-  // of the well of another puncture only. Descend along the neighbours to
-  // the minimum of the region. The puncture has to be there, within the
-  // window plus two volumes, else the window holds none. Non-finite volumes
-  // do not take part, as above. Each step lowers phi, so the descent ends.
+  // of the well of another puncture only. Descend along the neighbours to a
+  // minimum of the region, once from the minimum within the window and once
+  // from the volume at near. The latter finds a shallow well at near, e.g.
+  // of a light black hole, whose window also reaches the steep slope of a
+  // heavy one. A minimum counts if it lies within the window plus two
+  // volumes, and the lower one wins; if neither does, the window holds no
+  // puncture.
   if (std::isfinite(window)) {
-    bool moved = true;
-    while (moved) {
-      moved = false;
-      Volume best{.centre = argmin, .size = minVolume, .phi = minPhi};
-      for (int d = 0; d < 3; d++) {
-        for (const double sign : {-1.0, 1.0}) {
-          Point next = argmin;
-          next[d] += sign * minVolume;
-          const std::optional<Volume> neighbour = volumeAt(region, next);
-          if (neighbour.has_value() and std::isfinite(neighbour->phi)
-              and neighbour->phi < best.phi) {
-            best = *neighbour;
-          }
-        }
-      }
-      if (best.phi < minPhi) {
-        argmin    = best.centre;
-        minVolume = best.size;
-        minPhi    = best.phi;
-        moved     = true;
+    std::optional<Volume> found;
+    std::vector<Volume>   starts = {
+      {.centre = argmin, .size = minVolume, .phi = minPhi}};
+    const std::optional<Volume> atNear = volumeAt(region, near);
+    if (atNear.has_value() and std::isfinite(atNear->phi)) {
+      starts.push_back(*atNear);
+    }
+    for (const Volume& start : starts) {
+      const Volume minimum = descend(region, start);
+      if (distance(minimum.centre, near) <= window + 2.0 * minimum.size
+          and (not found.has_value() or minimum.phi < found->phi)) {
+        found = minimum;
       }
     }
-    if (distance(argmin, near) > window + 2.0 * minVolume) {
+    if (not found.has_value()) {
       return std::nullopt;
     }
+    argmin    = found->centre;
+    minVolume = found->size;
+    minPhi    = found->phi;
   }
 
   Point position = argmin;

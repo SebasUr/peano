@@ -46,12 +46,15 @@ namespace exagrype {
      * is not finite keeps the centre of the volume, so the position is
      * always finite.
      *
-     * Within a window, the search descends from the minimum of phi in the
-     * window along the neighbouring volumes to a minimum of the region. A
-     * puncture which has just left the window is still found, but if that
-     * minimum lies further than two volumes outside the window, the window
-     * only holds the slope of the well of a puncture elsewhere, e.g. of a
-     * heavy black hole next to an unresolved light one, and no puncture.
+     * Within a window, the search descends along the neighbouring volumes
+     * to a minimum of the region, from the minimum of phi in the window and
+     * from the volume at near. The lower of the two minima within the window
+     * plus two volumes wins. So a puncture which has just left the window is
+     * still found, and so is the shallow well of a light black hole whose
+     * window reaches the steeper slope of a heavy one. If neither minimum is
+     * that close, the window only holds the slope of the well of a puncture
+     * elsewhere, e.g. of a heavy black hole next to an unresolved light one,
+     * and no puncture.
      *
      * @param near   Only volumes within window of near take part.
      * @param window Infinity: all volumes.

@@ -114,6 +114,22 @@ namespace exagrype::horizons::tests::punctures {
       std::cout << "A window without a puncture yields no position" << std::endl;
     }
 
+    void testShallowWellNextToDeepWell() {
+      // A light black hole at b, whose well of depth 0.8 is shallower than
+      // the slope of the heavy one at a on the edge of the window around b,
+      // where phi is 0.49. The heavy one lies 0.8 from b, further than the
+      // window plus two volumes.
+      const Point  a = {0.5, 0.1, 0.0}, b = {-0.3, 0.1, 0.0};
+      const Region region = makeUnitRegion([a, b](const Point& x) {
+        return std::min(well(a)(x), well(b, 0.8)(x));
+      });
+      const std::optional<Point> found = locatePuncture(region, b, 0.45);
+      assert(found.has_value());
+      assert(distance(*found, b) < Tolerance);
+      std::cout << "A window finds a shallow well next to a deep one"
+                << std::endl;
+    }
+
     void testJumpsOfThePuncture() {
       // The black hole sat at b at t = 1 and moves along x with speed 0.1
       const Point   a = {-0.5, 0.2, 0.1}, b = {0.5, -0.3, 0.6};
@@ -336,6 +352,7 @@ int main() {
   testPunctureOnVolumeFace();
   testWindow();
   testWindowWithoutPuncture();
+  testShallowWellNextToDeepWell();
   testJumpsOfThePuncture();
   testVelocity();
   testNonFiniteNeighbours();
