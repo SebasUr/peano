@@ -32,6 +32,32 @@ namespace {
     return nullptr;
   }
 
+  struct Volume {
+    Point  centre;
+    double size;
+    double phi;
+  };
+
+  /** The volume which contains p, if any */
+  std::optional<Volume> volumeAt(const Region& region, const Point& p) {
+    const Patch* patch = findPatch(region, p);
+    if (patch == nullptr) {
+      return std::nullopt;
+    }
+    const int    n = patch->volumesPerAxis;
+    const double h = patch->volumeSize();
+    int          i[3];
+    Volume       result{.centre = {0.0, 0.0, 0.0}, .size = h, .phi = 0.0};
+    for (int d = 0; d < 3; d++) {
+      i[d] = std::clamp(
+        static_cast<int>(std::floor((p[d] - patch->offset[d]) / h)), 0, n - 1
+      );
+      result.centre[d] = patch->offset[d] + (i[d] + 0.5) * h;
+    }
+    result.phi = patch->values[((i[2] * n + i[1]) * n + i[0]) * Fields + Phi];
+    return result;
+  }
+
   /** phi of the volume which contains p, if any */
   std::optional<double> phiOfVolume(const Region& region, const Point& p) {
     const Patch* patch = findPatch(region, p);
@@ -123,6 +149,40 @@ std::optional<exagrype::horizons::Point> exagrype::horizons::
   }
   if (not std::isfinite(minPhi)) {
     return std::nullopt;
+  }
+
+  // The minimum within the window need not be one of the region: the
+  // puncture may have just left the window, or the window holds the slope
+  // of the well of another puncture only. Descend along the neighbours to
+  // the minimum of the region. The puncture has to be there, within the
+  // window plus two volumes, else the window holds none. Non-finite volumes
+  // do not take part, as above. Each step lowers phi, so the descent ends.
+  if (std::isfinite(window)) {
+    bool moved = true;
+    while (moved) {
+      moved = false;
+      Volume best{.centre = argmin, .size = minVolume, .phi = minPhi};
+      for (int d = 0; d < 3; d++) {
+        for (const double sign : {-1.0, 1.0}) {
+          Point next = argmin;
+          next[d] += sign * minVolume;
+          const std::optional<Volume> neighbour = volumeAt(region, next);
+          if (neighbour.has_value() and std::isfinite(neighbour->phi)
+              and neighbour->phi < best.phi) {
+            best = *neighbour;
+          }
+        }
+      }
+      if (best.phi < minPhi) {
+        argmin    = best.centre;
+        minVolume = best.size;
+        minPhi    = best.phi;
+        moved     = true;
+      }
+    }
+    if (distance(argmin, near) > window + 2.0 * minVolume) {
+      return std::nullopt;
+    }
   }
 
   Point position = argmin;

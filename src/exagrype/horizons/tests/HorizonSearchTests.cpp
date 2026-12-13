@@ -512,6 +512,28 @@ namespace exagrype::horizons::tests::search {
     }
 
     /**
+     * Brill-Lindquist binary of mass ratio 90 on volumes of 0.1: the light
+     * puncture is no local minimum of phi on the grid, the well of the heavy
+     * one is deeper all the way to it. Within half of the separation around
+     * the light puncture, phi is smallest on the edge towards the heavy one,
+     * which is no puncture. The light puncture keeps its position.
+     */
+    void testUnresolvedLightPuncture() {
+      const std::vector<Puncture> binary{{{0.3, 0.003, 0.0}, 0.9}, {{-0.3, 0.003, 0.0}, 0.01}};
+      const Region region = makeRegion(brillLindquist(binary), {0.0, 0.0, 0.0}, 1.2, 3, 8);
+      const std::vector<Point> start{binary[0].position, binary[1].position};
+      std::vector<Point> tracked = trackPunctures(region, start);
+      assert(distance(tracked[0], binary[0].position) < 0.5 * smallestVolume(region));
+      assert(tracked[1] == start[1]);
+      // Also after several collections
+      for (int i = 0; i < 3; i++) {
+        tracked = trackPunctures(region, tracked);
+      }
+      assert(tracked[1] == start[1]);
+      std::cout << "An unresolved puncture keeps its position" << std::endl;
+    }
+
+    /**
      * Head-on Brill-Lindquist binary of masses 0.5 at separation 0.25. From
      * the starting sphere of radius 0.2, the search of bh1 converges to a
      * surface which passes next to bh0, with M_irr 1.65 instead of 1.00.
@@ -748,6 +770,7 @@ int main() {
   testRequestedHalfWidth();
   testMergeCloseGroups();
   testTrackAndGroup();
+  testUnresolvedLightPuncture();
   testBrillLindquistBinary();
   testNoIndividualNextToTheOtherPuncture();
   testHorizonsOfUnequalMasses();

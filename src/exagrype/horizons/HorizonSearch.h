@@ -345,7 +345,10 @@ namespace exagrype {
      *
      * Each puncture is the minimum of phi within half the distance to the
      * closest other puncture, at least two volumes, of its last position.
-     * A puncture without data there keeps its last position.
+     * A puncture without data there keeps its last position, as does a
+     * puncture where phi has no minimum within that distance
+     * (locatePuncture()), e.g. a light black hole which the mesh does not
+     * resolve next to a heavy one.
      */
     std::vector<Point> trackPunctures(
       const Region&             region,

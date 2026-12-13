@@ -96,6 +96,24 @@ namespace exagrype::horizons::tests::punctures {
                 << std::endl;
     }
 
+    void testWindowWithoutPuncture() {
+      // A single puncture at a, at distance 1 of b. A window around b holds
+      // the slope of its well, whose lowest volume lies on the edge of the
+      // window towards a
+      const Point  a = {0.5, 0.1, 0.0}, b = {-0.5, 0.1, 0.0};
+      const Region region = makeUnitRegion(well(a));
+      assert(not locatePuncture(region, b, 0.5).has_value());
+      assert(not locatePuncture(region, b, 0.6).has_value());
+      // A puncture up to two volumes (0.25) outside the window, which it may
+      // have just left, is found
+      for (const double window : {0.8, 1.2}) {
+        const std::optional<Point> found = locatePuncture(region, b, window);
+        assert(found.has_value());
+        assert(distance(*found, a) < Tolerance);
+      }
+      std::cout << "A window without a puncture yields no position" << std::endl;
+    }
+
     void testJumpsOfThePuncture() {
       // The black hole sat at b at t = 1 and moves along x with speed 0.1
       const Point   a = {-0.5, 0.2, 0.1}, b = {0.5, -0.3, 0.6};
@@ -317,6 +335,7 @@ int main() {
   std::cout << "Puncture tracking tests begin..." << std::endl;
   testPunctureOnVolumeFace();
   testWindow();
+  testWindowWithoutPuncture();
   testJumpsOfThePuncture();
   testVelocity();
   testNonFiniteNeighbours();
