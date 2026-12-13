@@ -556,6 +556,7 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
     // The common horizon of all black holes from its previous surface
     std::string                 allId;
     std::optional<CommonSearch> fromPrevious;
+    double                      previousArea = NAN;
     if (blackHoles.size() >= 2) {
       std::vector<std::string> ids;
       for (const BlackHole& blackHole : blackHoles) {
@@ -566,6 +567,7 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
       const auto        surface = previous.find(allId);
       if (surface != previous.end()
           and surface->second.solver.coefficients.size() == modes) {
+        previousArea = surface->second.area;
         fromPrevious = searchFromPreviousCommonHorizon(
           grid,
           blackHoles,
@@ -630,11 +632,19 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
       // punctures and may converge to an inner common surface, which the
       // search from the previous surface would then follow. The apparent
       // horizon is the outermost surface, so search outside a planned surface
-      // as long as that finds a valid surface further out.
+      // as long as that finds a valid surface further out. Right after the
+      // merger the common surface splits into an outer one, whose area grows,
+      // and an inner one, whose area shrinks. The search from the previous
+      // surface follows the inner one, so search outside of a followed
+      // surface which lost area too.
       constexpr std::size_t     SearchesOutside = 3;
+      constexpr double          AreaTolerance   = 1.0e-3;
       std::vector<CommonSearch> outside;
       outside.reserve(SearchesOutside);
-      if (horizon.found and not followed) {
+      const bool lostArea = followed
+                            and surface->area
+                                  < previousArea * (1.0 - AreaTolerance);
+      if (horizon.found and (not followed or lostArea)) {
         std::vector<BlackHole> members;
         for (const BlackHole& blackHole : blackHoles) {
           const std::vector<std::string>& ids = entry.memberIds;

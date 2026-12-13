@@ -261,6 +261,10 @@ namespace exagrype {
      * from the previous one is searched for again from spheres of 1.5 and 2
      * times its largest radius, up to three times, as long as that finds a
      * valid surface further out. The apparent horizon is the outermost one.
+     * Right after the merger the common surface splits into an outer one,
+     * whose area grows, and an inner one, whose area shrinks. A surface from
+     * the previous one which lost area is the inner one, so it is searched
+     * outside of in the same way.
      */
     SearchResult findHorizons(
       const Region&                 region,

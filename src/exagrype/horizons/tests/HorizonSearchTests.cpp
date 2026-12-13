@@ -447,6 +447,56 @@ namespace exagrype::horizons::tests::search {
     }
 
     /**
+     * In an evolved binary of mass ratio 4 the common surface was first found
+     * right after the merger, where there is no other one. It then split, and
+     * the search from the previous surface followed the inner part, whose
+     * irreducible mass fell from 0.931 to 0.910, until the planned search
+     * found the outer one. Here the previous surface is the inner sphere of
+     * nestedSpheres() with a larger area, so the surface from it lost area,
+     * and the horizon further out has to be found.
+     */
+    void testCommonSurfaceWhichLostArea() {
+      const Region region = makeRegion(nestedSpheres(), {0.013, 0.007, 0.0}, 0.9, 3, 8);
+      const SearchOptions options{.lMax = 2};
+      const std::vector<BlackHole> blackHoles{
+        {.id = "bh0", .position = {0.05, 0.0, 0.0}, .mass = 0.5},
+        {.id = "bh1", .position = {-0.05, 0.0, 0.0}, .mass = 0.5}};
+      const std::string id = ahf::MakeCommonHorizonId({"bh0", "bh1"});
+
+      // The maximal sphere between the minimal one and the horizon
+      PreviousSurfaces previous;
+      {
+        ahf::AHSearchOptions search;
+        search.lMax              = options.lMax;
+        search.interpolation     = interpolationOptions(region, options);
+        search.solver.massScale  = 1.0;
+        search.attempts.push_back({.referencePoint = {0.0, 0.0, 0.0}, .initialRadius = 0.45});
+        ahf::GridData grid;
+        ahf::ReadGridFromPeano(region, grid);
+        const ahf::AHSearchResult inner = ahf::FindApparentHorizon(grid, search);
+        assert(inner.converged and inner.horizon.has_value());
+        assert(std::abs(inner.horizon->meanCoordinateRadius - 0.446) < 0.01);
+        previous[id] = *inner.horizon;
+        previous[id].area *= 1.01;
+      }
+
+      const SearchResult result = findHorizons(region, blackHoles, options, true, previous);
+      const Horizon*     common = nullptr;
+      for (const Horizon& horizon : result.horizons) {
+        if (horizon.id == id) {
+          common = &horizon;
+        }
+      }
+      assert(common != nullptr and common->found);
+      assert(std::abs(common->meanRadius - 0.676) < 0.01);
+      assert(std::abs(common->irreducibleMass - 1.030) < 0.002);
+      assert(std::abs(previous.at(id).meanCoordinateRadius - 0.676) < 0.01);
+      std::cout << "A common surface which lost area is searched outside of, "
+                   "M_irr = "
+                << common->irreducibleMass << std::endl;
+    }
+
+    /**
      * Review issue 6: with auto size but without follow, the single black
      * hole measured its horizon from its own centre, so the distance to the
      * box centre was always 0
@@ -833,6 +883,7 @@ int main() {
   testReplacesPlannedCommonHorizon();
   testInnerCommonSurfaceWithLargerArea();
   testOutermostCommonSurface();
+  testCommonSurfaceWhichLostArea();
   testRequestedHalfWidth();
   testMergeCloseGroups();
   testTrackAndGroup();
