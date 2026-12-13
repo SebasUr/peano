@@ -118,14 +118,64 @@ namespace {
     }
   }
 
-  /** The common horizon of all black holes, searched for from its previous
-   * surface */
-  struct FromPrevious {
+  /** A search for a common horizon outside the plan of the finder, and the
+   * validation of its surface */
+  struct CommonSearch {
     ahf::AHSearchResult             search;
     ahf::AHCommonHorizonValidation validation;
   };
 
-  FromPrevious searchFromPreviousCommonHorizon(
+  /** Search for the common horizon of blackHoles from attempts, and validate
+   * the surface as the finder validates the planned ones */
+  CommonSearch searchCommonHorizon(
+    const ahf::GridData&                     grid,
+    const std::vector<BlackHole>&            blackHoles,
+    std::vector<ahf::AHSearchAttempt>        attempts,
+    const ahf::AHCommonHorizonSearchOptions& options,
+    const ahf::AHHorizonCatalogue&           catalogue,
+    const std::string&                       failure
+  ) {
+    ahf::AHSearchOptions search;
+    search.attempts      = std::move(attempts);
+    search.lMax          = options.lMax;
+    search.interpolation = options.interpolation;
+    search.solver        = options.solver;
+    search.solver.massScale = 0.0;
+    std::map<std::string, double>    masses;
+    std::vector<ahf::ReferencePoint> positions;
+    for (const BlackHole& blackHole : blackHoles) {
+      search.solver.massScale += blackHole.mass;
+      masses[blackHole.id] = blackHole.mass;
+      positions.push_back(toReferencePoint(blackHole.position));
+    }
+
+    CommonSearch result{.search = ahf::FindApparentHorizon(grid, search)};
+    if (not result.search.converged or not result.search.horizon.has_value()) {
+      result.validation.reasons.push_back(failure);
+      return result;
+    }
+    std::vector<ahf::AHIndividualHorizonObservation> members;
+    for (const ahf::AHHorizonTargetResult& target :
+         catalogue.individuals.targets) {
+      const auto mass = masses.find(target.id);
+      if (mass != masses.end() and target.converged
+          and target.horizon.has_value()) {
+        members.push_back({target.id, mass->second, *target.horizon});
+      }
+    }
+    result.validation = ahf::ValidateCommonHorizon(
+      *result.search.horizon,
+      members,
+      positions,
+      blackHoles.size(),
+      options.validation
+    );
+    return result;
+  }
+
+  /** The common horizon of all black holes, searched for from its previous
+   * surface */
+  CommonSearch searchFromPreviousCommonHorizon(
     const ahf::GridData&                       grid,
     const std::vector<BlackHole>&              blackHoles,
     const ahf::AHFinderResult&                 previousSurface,
@@ -143,47 +193,43 @@ namespace {
     for (int d = 0; d < 3; d++) {
       centre[d] /= totalMass;
     }
-
-    ahf::AHSearchOptions search;
-    search.attempts.push_back(
-      {.referencePoint      = toReferencePoint(centre),
-       .initialRadius       = previousSurface.meanRadius,
-       .initialCoefficients = previousSurface.solver.coefficients}
+    return searchCommonHorizon(
+      grid,
+      blackHoles,
+      {{.referencePoint      = toReferencePoint(centre),
+        .initialRadius       = previousSurface.meanRadius,
+        .initialCoefficients = previousSurface.solver.coefficients},
+       ahf::MakePreviousSurfaceAttempt(previousSurface)},
+      options,
+      catalogue,
+      "the search from the previous common surface did not converge"
     );
-    search.attempts.push_back(ahf::MakePreviousSurfaceAttempt(previousSurface));
-    search.lMax              = options.lMax;
-    search.interpolation     = options.interpolation;
-    search.solver            = options.solver;
-    search.solver.massScale  = totalMass;
+  }
 
-    FromPrevious result{.search = ahf::FindApparentHorizon(grid, search)};
-    if (not result.search.converged or not result.search.horizon.has_value()) {
-      result.validation.reasons.push_back(
-        "the search from the previous common surface did not converge"
+  /** The common horizon of blackHoles, searched for from spheres outside a
+   * common surface */
+  CommonSearch searchOutsideCommonHorizon(
+    const ahf::GridData&                     grid,
+    const std::vector<BlackHole>&            blackHoles,
+    const ahf::AHFinderResult&               surface,
+    const ahf::AHCommonHorizonSearchOptions& options,
+    const ahf::AHHorizonCatalogue&           catalogue
+  ) {
+    std::vector<ahf::AHSearchAttempt> attempts;
+    for (double factor : {1.5, 2.0}) {
+      attempts.push_back(
+        {.referencePoint = surface.referencePoint,
+         .initialRadius  = factor * surface.maxRadius}
       );
-      return result;
     }
-    std::map<std::string, double> masses;
-    std::vector<ahf::ReferencePoint> positions;
-    for (const BlackHole& blackHole : blackHoles) {
-      masses[blackHole.id] = blackHole.mass;
-      positions.push_back(toReferencePoint(blackHole.position));
-    }
-    std::vector<ahf::AHIndividualHorizonObservation> members;
-    for (const ahf::AHHorizonTargetResult& target :
-         catalogue.individuals.targets) {
-      if (target.converged and target.horizon.has_value()) {
-        members.push_back({target.id, masses.at(target.id), *target.horizon});
-      }
-    }
-    result.validation = ahf::ValidateCommonHorizon(
-      *result.search.horizon,
-      members,
-      positions,
-      blackHoles.size(),
-      options.validation
+    return searchCommonHorizon(
+      grid,
+      blackHoles,
+      std::move(attempts),
+      options,
+      catalogue,
+      "the search outside the common surface did not converge"
     );
-    return result;
   }
 
   /** The punctures of a black hole or horizon id, e.g. bh0 and bh1 of
@@ -509,7 +555,7 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
 
     // The common horizon of all black holes from its previous surface
     std::string                 allId;
-    std::optional<FromPrevious> fromPrevious;
+    std::optional<CommonSearch> fromPrevious;
     if (blackHoles.size() >= 2) {
       std::vector<std::string> ids;
       for (const BlackHole& blackHole : blackHoles) {
@@ -556,6 +602,7 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
       const ahf::AHFinderResult* surface = horizon.found
                                              ? &*entry.search.horizon
                                              : nullptr;
+      bool followed = false;
       if (fromPrevious.has_value() and horizon.id == allId) {
         allPlanned = true;
         const std::optional<ahf::AHCommonHorizonValidationStatus> planned
@@ -570,12 +617,54 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
                 ? entry.search.horizon->meanCoordinateRadius
                 : NAN
             )) {
-          horizon = horizonFromPrevious(entry.search.attempts.size());
-          surface = &*fromPrevious->search.horizon;
+          horizon  = horizonFromPrevious(entry.search.attempts.size());
+          surface  = &*fromPrevious->search.horizon;
+          followed = true;
         } else {
           horizon.attempts += static_cast<int>(
             fromPrevious->search.attempts.size()
           );
+        }
+      }
+      // The planned search starts from the smallest sphere around the
+      // punctures and may converge to an inner common surface, which the
+      // search from the previous surface would then follow. The apparent
+      // horizon is the outermost surface, so search outside a planned surface
+      // as long as that finds a valid surface further out.
+      constexpr std::size_t     SearchesOutside = 3;
+      std::vector<CommonSearch> outside;
+      outside.reserve(SearchesOutside);
+      if (horizon.found and not followed) {
+        std::vector<BlackHole> members;
+        for (const BlackHole& blackHole : blackHoles) {
+          const std::vector<std::string>& ids = entry.memberIds;
+          if (std::find(ids.begin(), ids.end(), blackHole.id) != ids.end()) {
+            members.push_back(blackHole);
+          }
+        }
+        while (outside.size() < SearchesOutside) {
+          const CommonSearch& next = outside.emplace_back(
+            searchOutsideCommonHorizon(
+              grid, members, *surface, search, catalogue
+            )
+          );
+          const int before = horizon.attempts;
+          horizon.attempts += static_cast<int>(next.search.attempts.size());
+          if (not next.search.horizon.has_value()
+              or next.validation.status
+                   == ahf::AHCommonHorizonValidationStatus::Rejected
+              or next.search.horizon->meanCoordinateRadius
+                   <= surface->meanCoordinateRadius * (1.0 + 1.0e-6)) {
+            break;
+          }
+          horizon = makeCommonHorizon(
+            horizon.id,
+            &*next.search.horizon,
+            before + next.search.successfulAttempt,
+            horizon.attempts,
+            next.validation.status
+          );
+          surface = &*next.search.horizon;
         }
       }
       if (horizon.found) {

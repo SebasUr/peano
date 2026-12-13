@@ -254,6 +254,13 @@ namespace exagrype {
      * horizon, once found, is followed even if the finder does not plan it or
      * converges to an inner surface. A merged black hole has the id of the
      * former common horizon and hence starts from that surface.
+     *
+     * The finder's first common attempt starts from the smallest sphere
+     * around the punctures and may converge to an inner common surface, with
+     * a larger area than the horizon. So a common surface which does not come
+     * from the previous one is searched for again from spheres of 1.5 and 2
+     * times its largest radius, up to three times, as long as that finds a
+     * valid surface further out. The apparent horizon is the outermost one.
      */
     SearchResult findHorizons(
       const Region&                 region,

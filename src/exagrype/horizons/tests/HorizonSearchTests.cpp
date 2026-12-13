@@ -421,6 +421,32 @@ namespace exagrype::horizons::tests::search {
     }
 
     /**
+     * In evolved binaries with a light black hole the planned common search
+     * converged to an inner surface, with an irreducible mass above the ADM
+     * mass, and the search from the previous surface followed it. Without a
+     * previous surface the outermost one has to be found.
+     */
+    void testOutermostCommonSurface() {
+      const Region region = makeRegion(nestedSpheres(), {0.013, 0.007, 0.0}, 0.9, 3, 8);
+      const std::vector<BlackHole> blackHoles{
+        {.id = "bh0", .position = {0.05, 0.0, 0.0}, .mass = 0.5},
+        {.id = "bh1", .position = {-0.05, 0.0, 0.0}, .mass = 0.5}};
+      PreviousSurfaces   previous;
+      const SearchResult result = findHorizons(region, blackHoles, {.lMax = 2}, true, previous);
+      const Horizon*     common = nullptr;
+      for (const Horizon& horizon : result.horizons) {
+        if (horizon.common) {
+          common = &horizon;
+        }
+      }
+      assert(common != nullptr and common->found);
+      assert(std::abs(common->meanRadius - 0.676) < 0.01);
+      assert(std::abs(common->irreducibleMass - 1.030) < 0.002);
+      std::cout << "The common horizon is the outermost surface, M_irr = "
+                << common->irreducibleMass << std::endl;
+    }
+
+    /**
      * Review issue 6: with auto size but without follow, the single black
      * hole measured its horizon from its own centre, so the distance to the
      * box centre was always 0
@@ -701,7 +727,8 @@ namespace exagrype::horizons::tests::search {
       const Horizon first = commonOfAll(findHorizons(region, blackHoles, options, true, previous));
       assert(previous.contains(all));
       const Horizon second = commonOfAll(findHorizons(region, blackHoles, options, true, previous));
-      assert(second.attempts > first.attempts);
+      // Found by the search from the previous surface, after the planned one
+      assert(second.attempt > first.attempt);
       assert(std::abs(second.irreducibleMass - first.irreducibleMass) < 1e-4);
       std::cout << "The common horizon of a merged black hole and a third one is "
                    "followed from its surface, M_irr = "
@@ -779,7 +806,8 @@ namespace exagrype::horizons::tests::search {
         }
       }
       assert(again != nullptr and again->found);
-      assert(again->attempts > common->attempts);
+      // Found by the search from the previous surface, after the planned one
+      assert(again->attempt > common->attempt);
       assert(std::abs(again->irreducibleMass - common->irreducibleMass) < 1e-4);
       std::cout << "The common horizon of a Brill-Lindquist binary of mass 0.6 "
                    "is validated, M_irr = "
@@ -802,6 +830,7 @@ int main() {
   testCommonHorizonRecording();
   testReplacesPlannedCommonHorizon();
   testInnerCommonSurfaceWithLargerArea();
+  testOutermostCommonSurface();
   testRequestedHalfWidth();
   testMergeCloseGroups();
   testTrackAndGroup();
