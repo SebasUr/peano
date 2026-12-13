@@ -122,6 +122,13 @@ namespace exagrype {
      * on the spectral residual scaled as the solver's tolerance, i.e.
      * tolerance divided by the smallest mass.
      *
+     * The finder plans a common search from two individual horizons it
+     * found close together. Black holes whose punctures are as close, with
+     * the largest radius of the previous individual surface or zero without
+     * one, are also asked for as a pair. So the finder searches their
+     * common horizon from the punctures if it misses an individual horizon,
+     * e.g. of a light black hole the grid does not resolve.
+     *
      * An individual surface must not reach a point on the way to another
      * puncture which depends on the two masses, else the next attempt runs,
      * see exahype2::ccz4::ahf::MakeIndividualHorizonTargets(). This rejects

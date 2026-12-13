@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <limits>
 #include <stdexcept>
@@ -319,6 +320,33 @@ namespace {
     smallestMass = std::min(smallestMass, blackHole.mass);
   }
   search.candidates.unconditionalAllBlackHoles = tryCommonAlways;
+  // The finder plans a common search only for two individual horizons it
+  // found close together. Ask for the pair as soon as the punctures are
+  // close, so the finder starts from the punctures if it misses one of the
+  // individual horizons, e.g. of a light black hole the grid does not
+  // resolve, or both. Close is as in its plan, with the largest radius of
+  // the previous individual surface, or zero if there is none.
+  const auto radius = [&](const BlackHole& blackHole) {
+    const auto old = previous.find(blackHole.id);
+    return old != previous.end() and std::isfinite(old->second.maxRadius)
+             ? old->second.maxRadius
+             : 0.0;
+  };
+  for (std::size_t i = 0; i < blackHoles.size(); i++) {
+    for (std::size_t j = i + 1; j < blackHoles.size(); j++) {
+      const BlackHole& a   = blackHoles[i];
+      const BlackHole& b   = blackHoles[j];
+      double           gap = 0.0;
+      for (int d = 0; d < 3; d++) {
+        gap += (a.position[d] - b.position[d]) * (a.position[d] - b.position[d]);
+      }
+      gap = std::sqrt(gap) - radius(a) - radius(b);
+      if (gap <= search.candidates.searchMargin
+                   + search.candidates.searchMarginPerMass * (a.mass + b.mass)) {
+        search.candidates.requestedSubsets.push_back({a.id, b.id});
+      }
+    }
+  }
   search.validation.spectralResidualTolerance  = options.tolerance
                                                 / smallestMass;
   search.lMax                 = options.lMax;

@@ -286,6 +286,14 @@ namespace exagrype::horizons::tests::search {
       assert(not makeCommonSearchOptions(blackHoles, options, false, {}, {})
                    .candidates.unconditionalAllBlackHoles);
 
+      // The punctures are 0.5 apart, the previous surfaces reach 0.165 each:
+      // a gap of 0.17 is within half the total mass, so the pair is asked
+      // for. Without previous surfaces, the gap of 0.5 is not.
+      const std::vector<std::vector<std::string>> pair{{"bh0", "bh1"}};
+      assert(search.candidates.requestedSubsets == pair);
+      assert(makeCommonSearchOptions(blackHoles, options, true, {}, {})
+               .candidates.requestedSubsets.empty());
+
       const ahf::AHSearchOptions single = makeSearchOptions(
         {.id = "bh0", .position = {0.25, 0.0, 0.0}, .mass = 0.3},
         options,
@@ -605,6 +613,33 @@ namespace exagrype::horizons::tests::search {
     }
 
     /**
+     * Brill-Lindquist binary of mass ratio 4 at separation 0.3, as in
+     * testHorizonsOfUnequalMasses(), with volumes of 0.0625. The finder does
+     * not resolve the horizon of the lighter black hole, so it plans no
+     * common search from the individual horizons. The pair is asked for, as
+     * the punctures are close, and the common horizon is found. Its M_irr is
+     * at most the ADM mass 1.
+     */
+    void testCommonHorizonOfUnresolvedLightBlackHole() {
+      const std::vector<Puncture> binary{{{0.07, 0.003, 0.0}, 0.8}, {{-0.23, 0.003, 0.0}, 0.2}};
+      const Region region = makeRegion(brillLindquist(binary), {-0.03, 0.0, 0.0}, 0.75, 3, 8);
+      const std::vector<BlackHole> blackHoles{
+        {.id = "bh0", .position = binary[0].position, .mass = 0.8},
+        {.id = "bh1", .position = binary[1].position, .mass = 0.2}};
+      PreviousSurfaces   previous;
+      const SearchResult result = findHorizons(region, blackHoles, {.lMax = 6}, false, previous);
+
+      assert(result.horizons.size() == 3);
+      assert(result.horizons[0].found and not result.horizons[1].found);
+      const Horizon& common = result.horizons[2];
+      assert(common.id == "common[bh0+bh1]" and common.found);
+      assert(common.irreducibleMass > 0.95 and common.irreducibleMass < 1.0 * 1.01);
+      std::cout << "The common horizon of a binary with an unresolved light "
+                   "black hole is found, M_irr = "
+                << common.irreducibleMass << std::endl;
+    }
+
+    /**
      * Review issue: with three black holes, the finder names the common
      * horizon of a merged black hole and another one after their ids, e.g.
      * common[bh2+common[bh0+bh1]], but the black hole of all three punctures
@@ -777,6 +812,7 @@ int main() {
   testCommonHorizonIds();
   testCoveredByCommonHorizon();
   testCommonHorizonOfMergedBlackHole();
+  testCommonHorizonOfUnresolvedLightBlackHole();
   std::cout << "All horizon search tests completed." << std::endl;
   return 0;
 }
