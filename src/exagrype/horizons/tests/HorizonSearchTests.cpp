@@ -550,7 +550,8 @@ namespace exagrype::horizons::tests::search {
      * puncture is no local minimum of phi on the grid, the well of the heavy
      * one is deeper all the way to it. Within half of the separation around
      * the light puncture, phi is smallest on the edge towards the heavy one,
-     * which is no puncture. The light puncture keeps its position.
+     * which is no puncture. The light puncture jumped there and merged with
+     * the heavy one. It has to keep its position.
      */
     void testUnresolvedLightPuncture() {
       const std::vector<Puncture> binary{{{0.3, 0.003, 0.0}, 0.9}, {{-0.3, 0.003, 0.0}, 0.01}};
@@ -642,9 +643,10 @@ namespace exagrype::horizons::tests::search {
      * Brill-Lindquist binary of mass ratio 4 at separation 0.3, as in
      * testHorizonsOfUnequalMasses(), with volumes of 0.0625. The finder does
      * not resolve the horizon of the lighter black hole, so it plans no
-     * common search from the individual horizons. The pair is asked for, as
-     * the punctures are close, and the common horizon is found. Its M_irr is
-     * at most the ADM mass 1.
+     * common search from the individual horizons, and the common horizon of
+     * evolved binaries of mass ratios 3, 4 and 10 was never found. The pair
+     * has to be asked for, as the punctures are close, and the common horizon
+     * found. Its M_irr is at most the ADM mass 1.
      */
     void testCommonHorizonOfUnresolvedLightBlackHole() {
       const std::vector<Puncture> binary{{{0.07, 0.003, 0.0}, 0.8}, {{-0.23, 0.003, 0.0}, 0.2}};

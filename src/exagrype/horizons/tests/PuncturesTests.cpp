@@ -96,6 +96,15 @@ namespace exagrype::horizons::tests::punctures {
                 << std::endl;
     }
 
+    /**
+     * The minimum of phi within a window is not always a puncture. If the
+     * grid does not resolve a light black hole next to a heavy one, the
+     * smallest phi in the window around the light puncture lies on the edge
+     * towards the heavy one. The light puncture jumped there, the heavy
+     * horizon enclosed its excluded point and was rejected, and the two
+     * black holes merged into a common horizon which was the heavy horizon
+     * only. A window without a puncture has to yield no position.
+     */
     void testWindowWithoutPuncture() {
       // A single puncture at a, at distance 1 of b. A window around b holds
       // the slope of its well, whose lowest volume lies on the edge of the
@@ -114,6 +123,14 @@ namespace exagrype::horizons::tests::punctures {
       std::cout << "A window without a puncture yields no position" << std::endl;
     }
 
+    /**
+     * After testWindowWithoutPuncture(), the search descended only from the
+     * smallest phi in the window. If the window around a light puncture
+     * reaches the slope of a heavy one, that descent ends at the heavy
+     * puncture, outside the window, and the light puncture stopped although
+     * its well was still there, as in the evolved binary of mass ratio 4 from
+     * t = 1.3. The shallow well at the previous position has to be found.
+     */
     void testShallowWellNextToDeepWell() {
       // A light black hole at b, whose well of depth 0.8 is shallower than
       // the slope of the heavy one at a on the edge of the window around b,
