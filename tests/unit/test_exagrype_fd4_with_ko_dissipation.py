@@ -61,6 +61,11 @@ def test_plain_fd4_keeps_halo_of_two():
 
 
 def test_volume_size_bounds_reach_the_scheme():
+    """!
+    The scheme did not pass the volume size bounds to its base class, so a
+    refinement criterion of the solver refined the mesh again in every time
+    step until the run ran out of memory
+    """
     solver = exagrype.api.FOCCZ4Solver("CCZ4")
     scheme = exagrype.api.FD4WithKODissipation(
         solver,
@@ -72,6 +77,22 @@ def test_volume_size_bounds_reach_the_scheme():
     )
     assert scheme.min_volume_size == 0.1
     assert scheme.max_volume_size == 0.3
+
+
+def test_inverted_volume_size_bounds_are_rejected():
+    """!
+    With the bounds forwarded, the base class checks them as for plain FD4
+    """
+    solver = exagrype.api.FOCCZ4Solver("CCZ4")
+    with pytest.raises(AssertionError):
+        exagrype.api.FD4WithKODissipation(
+            solver,
+            patch_size=5,
+            rk_order=2,
+            kreiss_oliger_sigma=8.0,
+            min_volume_size=0.3,
+            max_volume_size=0.1,
+        )
 
 
 def test_dissipation_applies_to_all_unknowns_by_default():
