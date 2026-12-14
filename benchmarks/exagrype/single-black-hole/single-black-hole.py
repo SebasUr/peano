@@ -15,8 +15,9 @@ is configurable on the command line:
   the setup, and
 - the final time (--end-time) and a restart from a checkpoint (--restart),
 - the apparent-horizon finder on the data in memory (--ahf-*), a
-  moving black hole (--boost) or a binary (--binary-*), and a refinement
-  which follows the punctures (--amr-follow).
+  moving black hole (--boost) or a binary (--binary-*), which orbits with
+  --binary-momentum, and a refinement which follows the punctures
+  (--amr-follow).
 
 The build variants are
 
@@ -358,6 +359,12 @@ def parse_arguments():
         default=1.0,
         help="Ratio q of the bare masses of the black holes at +D/2 and -D/2 of --binary-separation. They keep the sum 2 times --binary-bare-mass, i.e. they are 2q/(1+q) and 2/(1+q) times --binary-bare-mass.",
     )
+    ahf.add_argument(
+        "--binary-momentum",
+        type=float,
+        default=0.0,
+        help="Linear momentum along y of the black hole at +D/2 of --binary-separation, the other one gets the opposite one, so the binary orbits (Bowen-York). 0: the black holes start at rest and fall head-on.",
+    )
 
     balancing = parser.add_argument_group("load balancing")
     balancing.add_argument(
@@ -502,6 +509,8 @@ def parse_arguments():
         parser.error("--initial-data flat excludes --boost and --binary-separation")
     if not math.isfinite(arguments.binary_mass_ratio) or arguments.binary_mass_ratio <= 0.0:
         parser.error("--binary-mass-ratio has to be positive and finite")
+    if arguments.binary_momentum != 0.0 and arguments.binary_separation <= 0.0:
+        parser.error("--binary-momentum requires --binary-separation")
     if arguments.ahf_retry and (arguments.ahf_async or arguments.binary_separation > 0.0):
         parser.error("--ahf-retry needs a single black hole and no --ahf-async")
     return arguments
@@ -805,6 +814,7 @@ def main():
         initial_values = exagrype.api.initialvalues.binary_black_hole(
             bare_mass=plus,
             separation=arguments.binary_separation,
+            momentum=(0.0, arguments.binary_momentum, 0.0),
             bare_mass_minus=minus,
         )
     elif arguments.boost != 0.0:
