@@ -15,6 +15,7 @@ from ..Task import Task
 from . import FuseSteps
 from . import Sequential
 from .SpawnCellTaskActionSet import SpawnCellTaskActionSet
+from .SpawnCellTaskWithPersistentGPUDataActionSet import SpawnCellTaskWithPersistentGPUDataActionSet
 from .ValidateTaskGraph import validate
 from .WaitForCellTaskActionSet import WaitForCellTaskActionSet
 
@@ -112,7 +113,7 @@ def translate_with_chains_and_sequential(
 
     """
     return _translate(
-        graph, identifier, peano_project, use_fusion=False, chain_tasks=True, gpu_persistent_tasks=gpu_persistent_tasks
+        graph, identifier, peano_project, use_fusion=False, gpu_persistent_tasks=gpu_persistent_tasks, chain_tasks=True
     )
 
 
@@ -121,8 +122,8 @@ def _translate(
     identifier: str,
     peano_project: "peano4.api.Project",
     use_fusion: bool,
+    gpu_persistent_tasks: list[str],
     chain_tasks: bool = False,
-    gpu_persistent_tasks: list[str] = [],
 ) -> List["peano4.api.solversteps.Step"]:
     """!
 
@@ -347,7 +348,7 @@ def _task_number_attribute_name(task: Task, action_set_index: int) -> str:
     )
 
 
-def _task_attribute_names(task: Task, action_set_index: int) -> Tuple[str, str, str, str]:
+def _task_attribute_names(task: Task, action_set_index: int) -> Tuple[str, str, str, str, str]:
     """!
 
     Names of the task label attributes of one action set: the number of the
@@ -361,7 +362,8 @@ def _task_attribute_names(task: Task, action_set_index: int) -> Tuple[str, str, 
         f"{stem}FirstTaskNumber",
         f"{stem}LastTaskNumber",
         f"{stem}ChildrenTaskNumbers",
-        f"{stem}DeviceNumber"
+        f"{stem}QDeviceNumber",
+        f"{stem}QWithHaloDeviceNumber"
     )
 
 
@@ -936,7 +938,7 @@ def _spawn_tasks(split_tasks, task_labels: "peano4.api.datamodel.DaStGen2", gpu_
                 )
             )
             _warn_about_unsafe_task(task, action_set_index, action_set, task_body)
-            first_name, last_name, children_name, device_name = _task_attribute_names(
+            first_name, last_name, children_name, q_device_name, q_with_halo_device_name = _task_attribute_names(
                 task, action_set_index
             )
             task_labels.data.add_attribute(
@@ -952,12 +954,29 @@ def _spawn_tasks(split_tasks, task_labels: "peano4.api.datamodel.DaStGen2", gpu_
             )
             if task.name in gpu_persistent_tasks:
                 task_labels.data.add_attribute(
-                    dastgen2.attributes.Integer(name=device_name, initval="-1")
+                    dastgen2.attributes.Integer(name=q_device_name, initval="-1")
+                )
+                task_labels.data.add_attribute(
+                    dastgen2.attributes.Integer(name=q_with_halo_device_name, initval="-1")
                 )
             number_of_task_numbers += 1
 
             face_enumerators, vertex_enumerators = _enumerators_used_by(task, task_body)
             if task.name in gpu_persistent_tasks:
+                producer_action_set = SpawnCellTaskWithPersistentGPUDataActionSet(
+                    action_set,
+                    task_labels.name,
+                    first_name,
+                    last_name,
+                    children_name,
+                    previous_first_task_attribute_name,
+                    previous_last_task_attribute_name,
+                    q_device_name,
+                    q_with_halo_device_name,
+                    face_enumerators,
+                    vertex_enumerators,
+                )
+            else:
                 producer_action_set = SpawnCellTaskActionSet(
                     action_set,
                     task_labels.name,
@@ -969,17 +988,6 @@ def _spawn_tasks(split_tasks, task_labels: "peano4.api.datamodel.DaStGen2", gpu_
                     face_enumerators,
                     vertex_enumerators,
                 )
-            producer_action_set = SpawnCellTaskActionSet(
-                action_set,
-                task_labels.name,
-                first_name,
-                last_name,
-                children_name,
-                previous_first_task_attribute_name,
-                previous_last_task_attribute_name,
-                face_enumerators,
-                vertex_enumerators,
-            )
             producer_action_sets.append(producer_action_set)
             consumer_action_sets.append(WaitForCellTaskActionSet(producer_action_set))
             previous_first_task_attribute_name = first_name

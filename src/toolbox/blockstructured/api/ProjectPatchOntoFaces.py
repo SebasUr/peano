@@ -30,7 +30,7 @@ class ProjectPatchOntoFaces(ActionSet):
   """
   
   
-  def __init__(self,patch,patch_overlap,guard,additional_includes, add_assertions = True):
+  def __init__(self,patch,patch_overlap,guard,solver_name,additional_includes, add_assertions = True):
     super(ProjectPatchOntoFaces,self).__init__(descend_invocation_order=1,parallel=False)
     self.d = {}
     if patch_overlap.dim[0] % 2 != 0:
@@ -53,12 +53,13 @@ class ProjectPatchOntoFaces(ActionSet):
     self.d[ "FACES_ACCESSOR" ]     = "fineGridFaces"  + patch_overlap.name
     self.d[ "CELL_ACCESSOR" ]      = "fineGridCell" + patch.name
     self.d[ "GUARD" ]              = guard
+    self.d["SOLVER_NAME"]          = solver_name
     if add_assertions:
       self.d[ "ASSERTION_PREFIX" ] = "false"
     else:
       self.d[ "ASSERTION_PREFIX" ] = "true"
       
-    
+    self.solver_name = solver_name
     self.additional_includes = additional_includes
 
 
@@ -94,54 +95,67 @@ class ProjectPatchOntoFaces(ActionSet):
     logTraceIn( "touchCellLastTime(...)---ProjectPatchOntoFaces" );
 """
 
-
   __Template_TouchCellLastTime_Core = """
- // @todo Might want to use routine from Projection.h in toolbox.
-    for(int d=0; d<Dimensions; d++) {{
-      /**
-       * d-loop over all dimensions except d. The vector k's entry d is set
-       * to 0. We start with the left/bottom face, i.e. the one closer to the 
-       * coordinate system's origin.
-       */
-      dfore(k,{DOFS_PER_AXIS},d,0) {{
-        for (int i=0; i<{OVERLAP}; i++) {{
-          tarch::la::Vector<Dimensions,int> patchCell   = k;
-          tarch::la::Vector<Dimensions,int> overlapCell = k;
-          patchCell(d)   = i;
-          overlapCell(d) = i+{OVERLAP};
-          
-          int patchCellSerialised   = peano4::utils::dLinearised(patchCell,{DOFS_PER_AXIS});
-          int overlapCellSerialised = toolbox::blockstructured::serialiseVoxelIndexInOverlap(overlapCell,{DOFS_PER_AXIS},{OVERLAP},d);
-          for (int j=0; j<{UNKNOWNS}; j++) {{
-            assertion7( 
-              {ASSERTION_PREFIX}
-              or
-              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j]=={CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j], j,i,k,d, patchCell, overlapCell,
-              marker.toString() 
-            );
-            {FACES_ACCESSOR}(d).value[overlapCellSerialised*{UNKNOWNS}+j] = 
-              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j];
-          }}
-  
-          patchCell(d)   = i+{DOFS_PER_AXIS}-{OVERLAP};
-          overlapCell(d) = i;
-          
-          patchCellSerialised   = peano4::utils::dLinearised(patchCell,{DOFS_PER_AXIS});
-          overlapCellSerialised = toolbox::blockstructured::serialiseVoxelIndexInOverlap(overlapCell,{DOFS_PER_AXIS},{OVERLAP},d);
-          for (int j=0; j<{UNKNOWNS}; j++) {{
-            assertion7( 
-              {ASSERTION_PREFIX}
-              or
-              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j]=={CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j], j,i,k,d, patchCell, overlapCell, 
-              marker.toString() 
-            );
-            {FACES_ACCESSOR}(d+Dimensions).value[overlapCellSerialised*{UNKNOWNS}+j] = 
-              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j];
-          }}
-        }}
-      }}
+    //::exahype2::CellData<double, double> patchData({CELL_ACCESSOR}.value, marker.x(), marker.h(), 0.0, 0.0, nullptr);
+    #if Dimensions==2
+    constexpr int faceSize = {DOFS_PER_AXIS} * {OVERLAP} * {UNKNOWNS} * 2;
+    #else
+    constexpr int faceSize = {DOFS_PER_AXIS} * {DOFS_PER_AXIS} * {OVERLAP} * {UNKNOWNS} * 2;
+    #endif
+    double* faceData = new double[Dimensions * 2 * faceSize];
+    cpp::cell_data_nested_temporaries_flattened::{SOLVER_NAME}_projectPatch({CELL_ACCESSOR}.value, faceData);
+    for (int i = 0; i < Dimensions * 2; i++){{
+      std::memcpy({FACES_ACCESSOR}(i).value, &faceData[i * faceSize], sizeof(double) * faceSize);
     }}
+    delete[] faceData;
 """
+#  __Template_TouchCellLastTime_Core = """
+# // @todo Might want to use routine from Projection.h in toolbox.
+#    for(int d=0; d<Dimensions; d++) {{
+#      /**
+#       * d-loop over all dimensions except d. The vector k's entry d is set
+#       * to 0. We start with the left/bottom face, i.e. the one closer to the 
+#       * coordinate system's origin.
+#       */
+#      dfore(k,{DOFS_PER_AXIS},d,0) {{
+#        for (int i=0; i<{OVERLAP}; i++) {{
+#          tarch::la::Vector<Dimensions,int> patchCell   = k;
+#          tarch::la::Vector<Dimensions,int> overlapCell = k;
+#          patchCell(d)   = i;
+#          overlapCell(d) = i+{OVERLAP};
+#          
+#          int patchCellSerialised   = peano4::utils::dLinearised(patchCell,{DOFS_PER_AXIS});
+#          int overlapCellSerialised = toolbox::blockstructured::serialiseVoxelIndexInOverlap(overlapCell,{DOFS_PER_AXIS},{OVERLAP},d);
+#          for (int j=0; j<{UNKNOWNS}; j++) {{
+#            assertion7( 
+#              {ASSERTION_PREFIX}
+#              or
+#              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j]=={CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j], j,i,k,d, patchCell, overlapCell,
+#              marker.toString() 
+#            );
+#            {FACES_ACCESSOR}(d).value[overlapCellSerialised*{UNKNOWNS}+j] = 
+#              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j];
+#          }}
+#  
+#          patchCell(d)   = i+{DOFS_PER_AXIS}-{OVERLAP};
+#          overlapCell(d) = i;
+#          
+#          patchCellSerialised   = peano4::utils::dLinearised(patchCell,{DOFS_PER_AXIS});
+#          overlapCellSerialised = toolbox::blockstructured::serialiseVoxelIndexInOverlap(overlapCell,{DOFS_PER_AXIS},{OVERLAP},d);
+#          for (int j=0; j<{UNKNOWNS}; j++) {{
+#            assertion7( 
+#              {ASSERTION_PREFIX}
+#              or
+#              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j]=={CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j], j,i,k,d, patchCell, overlapCell, 
+#              marker.toString() 
+#            );
+#            {FACES_ACCESSOR}(d+Dimensions).value[overlapCellSerialised*{UNKNOWNS}+j] = 
+#              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j];
+#          }}
+#        }}
+#      }}
+#    }}
+#"""
 
 
   __Template_TouchCellLastTime_Epilogue = """
@@ -170,7 +184,8 @@ class ProjectPatchOntoFaces(ActionSet):
 
 
   def get_includes(self):
-    return """
+    return f"""
 #include "peano4/utils/Loop.h"
 #include "toolbox/blockstructured/Enumeration.h"
+#include "kernels/{self.solver_name}_projectPatch.h"
 """ + self.additional_includes

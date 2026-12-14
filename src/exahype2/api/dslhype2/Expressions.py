@@ -170,6 +170,7 @@ class Variable(AssignableExpression):
         return self.name
     
     def get_value(self) -> Expression:
+        print (self.name.id)
         return Variable.symbol_map[self.name]
 
     def get_type(self) -> Type:
@@ -425,7 +426,7 @@ class External(Expression):
         return self.type
 
     def print(self, printer, indent_level: int = 0):
-        raise Exception("External references should not have print called on them")
+        return self.name.print(printer, indent_level)
 
 class ExternalStructField(External):
     def __init__(self, struct_name: Name, struct_type: TStruct, field_name: Name):

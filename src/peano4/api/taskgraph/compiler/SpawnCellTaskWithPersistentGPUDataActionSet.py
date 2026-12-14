@@ -3,58 +3,16 @@
 from peano4.api.solversteps.ActionSet import ActionSet
 
 
-class SpawnCellTaskActionSet(ActionSet):
+class SpawnCellTaskWithPersistentGPUDataActionSet(ActionSet):
     """!
 
     Producer-side wrapper around an action set, which spawns touchCellFirstTime() and touchCellLastTime() as tasks
 
-    The wrapper delegates all events to the wrapped action set with the
-    following exceptions:
-
-    - touchCellFirstTime() empties the cell's array of children tasks. It
-      then takes two task numbers from the task enumerator: one for the task
-      of touchCellFirstTime(), one for the task of touchCellLastTime(), and
-      stores them in the cell's task labels. It writes the second number into
-      the entry of the cell's parent which belongs to the cell
-      (children tasks). If the wrapped action set's touchCellFirstTime()
-      has a body and its guard holds, the wrapper spawns the body as a task
-      with the first number. This task depends on the first task of the
-      parent cell, and on the task spawned by the previous wrapped action set
-      of the same producer. If the guard does not hold, the first label is
-      set to tarch::multicore::TaskEnumerator::NoNumber.
-    - touchCellLastTime() spawns the body as a task with the second number
-      if the wrapped action set's touchCellLastTime() has a body. The task
-      depends on the cell's first task, on the last tasks of all (up to 3^d)
-      children and on the last task of the previous wrapped action set. If
-      the guard does not hold, the wrapper spawns an empty task with the
-      number, as the parent might wait for this number.
-    - createCell() furthermore initialises both task labels with NoNumber.
-
-    Both task numbers are reserved in touchCellFirstTime(), as the children
-    are visited before the parent's touchCellLastTime(), and they have to
-    tell their parent which task the parent has to wait for. The task
-    enumerator is a static attribute of the task labels, i.e. it is
-    shared by all producers and consumers which use these labels.
-
-    The spawned task captures its environment by value ([=]). Cell data
-    managed via smart pointers (e.g.
-    @ref peano4.api.datamodel.PatchToDoubleArrayWithSmartPointer) is copied
-    shallowly, i.e. the task writes into the cell's data. Plain arrays are
-    copied deeply, i.e. writes are lost.
-
-    Enumerators over vertices and faces hold pointers into Peano's stacks,
-    which are invalid once the event has terminated. The task
-    therefore captures each enumerator which its body might use as
-    peano4::datamanagement::FaceHeapDataEnumerator or
-    peano4::datamanagement::VertexHeapDataEnumerator under the same name.
-    These enumerators hold copies of the faces or vertices. The copies are
-    shallow if the data is managed via smart pointers.
-
-    @ref peano4.api.taskgraph.compiler.CellTaskProducerConsumer warns about
-    data which is not managed via smart pointers.
-
-    All other events remain within the producer. They are hence
-    invoked before the spawned tasks have necessarily terminated.
+    It differs from the non GPU variant in one major way: it loads the device numbers of the cell data (Q and QWithHalo) 
+    from the cell's task labels, and writes them back after the task has terminated. Any action set that can be wrapped
+    by this can access the device numbers via the QDeviceNumber and QWithHaloDeviceNumber variables that are inserted before
+    the task launch. They must also set QDeviceNumber and QWithHaloDeviceNumber to the updated device status at the end of
+    the action set, as this wrapper will use them to update the labels.
 
     """
 
@@ -67,6 +25,8 @@ class SpawnCellTaskActionSet(ActionSet):
         children_tasks_attribute_name: str,
         previous_first_task_attribute_name: str,
         previous_last_task_attribute_name: str,
+        q_device_name: str,
+        q_with_halo_device_name: str,
         face_enumerators: list = [],
         vertex_enumerators: list = [],
     ):
@@ -123,7 +83,11 @@ class SpawnCellTaskActionSet(ActionSet):
         self._previous_last_task_attribute_name = previous_last_task_attribute_name
         self._face_enumerators = list(face_enumerators)
         self._vertex_enumerators = list(vertex_enumerators)
-
+        self._q_device_name = q_device_name
+        self._q_with_halo_device_name = q_with_halo_device_name
+        if hasattr(self.action_set, "persistent_gpu_data_enabled"):
+            self.action_set.persistent_gpu_data_enabled = True
+        
     def has_body_of(self, operation_name) -> bool:
         return self.action_set.get_body_of_operation(operation_name).strip() != ""
 
@@ -193,6 +157,8 @@ class SpawnCellTaskActionSet(ActionSet):
         coarse = f"coarseGridCell{self._task_labels_name}"
         first = self._accessor(self._first_task_attribute_name)
         last = self._accessor(self._last_task_attribute_name)
+        q_device_number = self._accessor(self._q_device_name)
+        q_with_halo_device_number = self._accessor(self._q_with_halo_device_name)
         children = self._accessor(self._children_tasks_attribute_name)
         no_number = "tarch::multicore::TaskEnumerator::NoNumber"
         result = f"""
@@ -218,7 +184,11 @@ class SpawnCellTaskActionSet(ActionSet):
     const int taskNumber = {fine}.getTaskEnumerator().getNumber();
     {fine}.set{first}( taskNumber );
     const auto inDependencies = peano4::datamanagement::getInDependenciesOfFirstTask( {previous}, {coarse}.get{first}() );
+    int QDeviceNumber = {fine}.get{q_device_number}();
+    int QWithHaloDeviceNumber = {fine}.get{q_with_halo_device_number}();
 {self._spawn(ActionSet.OPERATION_TOUCH_CELL_FIRST_TIME, "taskNumber", "inDependencies")}
+    {fine}.set{q_device_number}( QDeviceNumber );
+    {fine}.set{q_with_halo_device_number}( QWithHaloDeviceNumber );
   }}
   else {{
     {fine}.set{first}( {no_number} );

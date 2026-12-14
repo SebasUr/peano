@@ -124,11 +124,6 @@ parser.add_argument(
     help="Enable GPU usage for fused kernels",
 )
 parser.add_argument(
-    "--persistent-gpu-data",
-    action="store_true",
-    help="Enable persistence of data on the GPU",
-)
-parser.add_argument(
     "-m",
     "--build-mode",
     default="release",
@@ -328,8 +323,7 @@ if args.load_balancing != "none":
         "new ::exahype2::LoadBalancingConfiguration()",
     )
 project.compiler = task_graph_compiler
-if args.persistent_gpu_data:
-    project.persistent_gpu_tasks.append(f"{solver.name}_Update cell")
+project.persistent_gpu_tasks.append(f"{solver.name}_Update cell")
 
 if args.threads is not None:
     project.set_number_of_threads(args.threads)
