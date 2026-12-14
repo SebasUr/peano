@@ -111,7 +111,6 @@ namespace exagrype::horizons::tests {
     };
   }
 
-  /** Index of phi in the values of a patch */
   /**
    * Time symmetric, conformally flat and spherically symmetric data, whose
    * areal radius r psi^2 = r + 1 + 1/(4r) + 0.5 exp(-((r - 0.45)/0.12)^2)
@@ -133,6 +132,25 @@ namespace exagrype::horizons::tests {
     };
   }
 
+  /**
+   * As nestedSpheres(), with areal radius r + 1 + 1/(4r) - exp(-((r -
+   * 0.2)/0.07)^2): the horizon at r = 0.5 (M_irr = 1), a maximal sphere at
+   * r = 0.337 (1.029) and a minimal one at r = 0.212 (0.710), which has half
+   * the area of the horizon.
+   */
+  inline Field innerSphere() {
+    return [](const Point& x) {
+      const double r  = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+      const double q  = (r - 0.2) / 0.07;
+      const double rr = r + 1.0 + 0.25 / r - std::exp(-q * q);
+      std::array<double, Fields> values{};
+      values[0] = values[3] = values[5] = 1.0;
+      values[Fields - 1]                = r / rr;
+      return values;
+    };
+  }
+
+  /** Index of phi in the values of a patch */
   inline std::size_t phiIndex(const Patch& patch, int i, int j, int k) {
     const int n = patch.volumesPerAxis;
     return static_cast<std::size_t>(((k * n + j) * n + i) * Fields + Fields - 1);

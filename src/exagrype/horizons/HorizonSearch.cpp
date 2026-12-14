@@ -276,6 +276,23 @@ namespace {
     return true;
   }
 
+  /**
+   * The least area of a surface from a starting sphere, three quarters of
+   * the previous surface of the black hole or zero without one. The area of a
+   * horizon does not shrink, except by numerical error on the surface the
+   * finder follows. A sphere which converges to a surface with far less area
+   * found one inside the horizon, e.g. of a heavy black hole shortly before
+   * the merger with a light one.
+   */
+  double minimumArea(const std::string& id, const PreviousSurfaces& previous) {
+    constexpr double KeptAreaFraction = 0.75;
+    const auto       old              = previous.find(id);
+    if (old == previous.end() or not std::isfinite(old->second.area)) {
+      return 0.0;
+    }
+    return KeptAreaFraction * old->second.area;
+  }
+
   double secondsSince(std::chrono::steady_clock::time_point start) {
     return std::chrono::
       duration<double>(std::chrono::steady_clock::now() - start)
@@ -322,7 +339,9 @@ namespace {
   }
   for (double factor : {0.5, 0.8, 0.35, 1.0}) {
     search.attempts.push_back(
-      {.referencePoint = centre, .initialRadius = factor * blackHole.mass}
+      {.referencePoint = centre,
+       .initialRadius  = factor * blackHole.mass,
+       .minimumArea    = minimumArea(blackHole.id, previous)}
     );
   }
   return search;
@@ -358,7 +377,9 @@ namespace {
     }
     for (double factor : {0.4, 0.25, 0.6, 1.0}) {
       hole.attempts.push_back(
-        {.referencePoint = centre, .initialRadius = factor * blackHole.mass}
+        {.referencePoint = centre,
+         .initialRadius  = factor * blackHole.mass,
+         .minimumArea    = minimumArea(blackHole.id, previous)}
       );
     }
     search.blackHoles.push_back(hole);

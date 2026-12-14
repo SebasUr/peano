@@ -102,6 +102,15 @@ namespace exagrype {
      * Attempts, in this order: the previous surface moved to the new
      * puncture, the previous surface unchanged, then coordinate spheres
      * around the puncture of 0.5, 0.8, 0.35 and 1.0 times the mass.
+     *
+     * A sphere must not converge to a surface with less than three quarters
+     * of the area of the previous surface, else the next attempt runs. Such a
+     * surface lies inside the horizon, e.g. of a heavy black hole shortly
+     * before the merger with a light one, where the search from the previous
+     * surface fails. Its area keeps shrinking, and as the next starting
+     * surface it would replace the horizon until the merger. The surfaces
+     * from the previous one may lose area, as the horizon of a black hole the
+     * grid does not resolve does.
      */
     ::exahype2::ccz4::ahf::AHSearchOptions makeSearchOptions(
       const BlackHole&                                 blackHole,
@@ -114,7 +123,9 @@ namespace exagrype {
      * Options of the N-hole workflow of findHorizons()
      *
      * Each black hole starts from its previous surface, if any, then from
-     * coordinate spheres of 0.4, 0.25, 0.6 and 1.0 times its mass. The common
+     * coordinate spheres of 0.4, 0.25, 0.6 and 1.0 times its mass, which must
+     * keep three quarters of the area of the previous surface as in
+     * makeSearchOptions(). The common
      * horizons are validated as by the finder's postprocessing
      * (exahype2::ccz4::ahf::MakePostprocessCatalogueOptions): without an
      * absolute bound on the expansion at the collocation points, which on

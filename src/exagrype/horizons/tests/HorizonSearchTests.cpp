@@ -279,9 +279,15 @@ namespace exagrype::horizons::tests::search {
       assert(not search.blackHoles[0].attempts[0].initialCoefficients.empty());
       assert(search.blackHoles[0].attempts[0].referencePoint.x == 0.25);
       assert(search.blackHoles[0].physicalPosition->x == 0.25);
+      // Only the spheres keep three quarters of the previous area
+      assert(search.blackHoles[0].attempts[0].minimumArea == 0.0);
+      for (std::size_t i = 1; i < 5; i++) {
+        assert(search.blackHoles[0].attempts[i].minimumArea == 0.75);
+      }
       // bh1's previous surface has another lMax
       assert(search.blackHoles[1].attempts.size() == 4);
       assert(search.blackHoles[1].attempts[0].initialRadius == 0.4 * 0.5);
+      assert(search.blackHoles[1].attempts[0].minimumArea == 0.75);
 
       assert(not makeCommonSearchOptions(blackHoles, options, false, {}, {})
                    .candidates.unconditionalAllBlackHoles);
@@ -303,6 +309,16 @@ namespace exagrype::horizons::tests::search {
       assert(single.attempts.size() == 6);
       assert(single.solver.massScale == 0.3);
       assert(single.attempts[1].referencePoint.x == 0.2);  // unmoved
+      assert(single.attempts[1].minimumArea == 0.0);
+      assert(single.attempts[2].minimumArea == 0.75);
+      const ahf::AHSearchOptions first = makeSearchOptions(
+        {.id = "bh2", .position = {0.25, 0.0, 0.0}, .mass = 0.3},
+        options,
+        {},
+        previous
+      );
+      assert(first.attempts.size() == 4);
+      assert(first.attempts[0].minimumArea == 0.0);
       std::cout << "The common horizons are validated as by the postprocessing"
                 << std::endl;
     }
@@ -378,6 +394,63 @@ namespace exagrype::horizons::tests::search {
      * attempt converges), the search from the previous horizon finds the
      * horizon again, and the outer one wins.
      */
+    /**
+     * Shortly before the merger of a binary of mass ratio 4, the search from
+     * the previous surface of the heavy black hole failed and a starting
+     * sphere converged to a surface inside its horizon. Its irreducible mass
+     * fell from 0.81 to 0.60, and it kept falling, as the surface was the
+     * next starting one, until the common horizon formed. Here the first
+     * sphere converges to the minimal sphere of innerSphere() inside the
+     * horizon.
+     */
+    void testSphereInsideTheHorizon() {
+      const Region region
+        = makeRegion(innerSphere(), {0.013, 0.007, 0.0}, 0.9, 3, 16);
+      const SearchOptions options{.lMax = 2};
+      const BlackHole     blackHole{
+            .id       = "bh0",
+            .position = {0.0, 0.0, 0.0},
+            .mass     = 0.45};
+
+      // Without a previous surface, the first sphere, of radius 0.225, finds it
+      PreviousSurfaces previous;
+      const Horizon    inner
+        = findHorizon(region, blackHole, options, previous).horizons[0];
+      assert(inner.found and inner.attempt == 0);
+      assert(std::abs(inner.irreducibleMass - 0.710) < 0.015);
+
+      // The horizon as the previous surface, without its coefficients, so
+      // that only the spheres run, as when the search from it fails
+      ahf::AHSearchOptions search;
+      search.lMax             = options.lMax;
+      search.interpolation    = interpolationOptions(region, options);
+      search.solver.massScale = 1.0;
+      search.attempts.push_back(
+        {.referencePoint = {0.0, 0.0, 0.0}, .initialRadius = 0.55}
+      );
+      ahf::GridData grid;
+      ahf::ReadGridFromPeano(region, grid);
+      const ahf::AHSearchResult horizon
+        = ahf::FindApparentHorizon(grid, search);
+      assert(horizon.converged and horizon.horizon.has_value());
+      assert(std::abs(horizon.horizon->irreducibleMass - 1.0) < 0.002);
+      previous["bh0"] = *horizon.horizon;
+      previous["bh0"].solver.coefficients.clear();
+
+      // The first sphere is rejected, the next two do not converge, and the
+      // last one, of radius 0.45, finds the horizon
+      const Horizon found
+        = findHorizon(region, blackHole, options, previous).horizons[0];
+      assert(found.found);
+      assert(found.attempts == 4 and found.attempt == 3);
+      assert(std::abs(found.irreducibleMass - 1.0) < 0.002);
+      assert(std::abs(previous.at("bh0").irreducibleMass - 1.0) < 0.002);
+      std::cout << "A sphere which converges inside the horizon is rejected, "
+                   "M_irr = "
+                << found.irreducibleMass << " instead of "
+                << inner.irreducibleMass << std::endl;
+    }
+
     void testInnerCommonSurfaceWithLargerArea() {
       const Region region = makeRegion(nestedSpheres(), {0.013, 0.007, 0.0}, 0.9, 3, 8);
       const SearchOptions options{.lMax = 2};
@@ -881,6 +954,7 @@ int main() {
   testCommonSearchOptions();
   testCommonHorizonRecording();
   testReplacesPlannedCommonHorizon();
+  testSphereInsideTheHorizon();
   testInnerCommonSurfaceWithLargerArea();
   testOutermostCommonSurface();
   testCommonSurfaceWhichLostArea();
