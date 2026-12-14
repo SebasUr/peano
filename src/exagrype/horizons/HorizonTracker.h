@@ -127,8 +127,8 @@ private:
    * horizon plus the interpolation support plus the distance the black hole
    * moves until the next collection plus minMarginInVolumes volumes, at most
    * maxHalfWidth. Without a horizon, it grows by 25%. A blocking search
-   * applies the new size to the next collection, an asynchronous one to a
-   * later one.
+   * applies the new size to the next collection, an asynchronous one to the
+   * collection after the next one.
    *
    * With retry, a blocking search which needs data beyond the region does
    * not wait for the next output time: the box grows right away (to the
@@ -168,8 +168,11 @@ private:
     std::vector<Point>            velocities;
     std::vector<std::vector<int>> groups;
     RegionBuffer::State           buffer{};
-    /** What the search asked for with autoSize, else not finite */
+    /** What a blocking search asked for with autoSize, else not finite */
     double nextHalfWidth = std::numeric_limits<double>::quiet_NaN();
+    /** What an asynchronous search asked for with autoSize, which the
+     * collection after the next one applies, else not finite */
+    double pendingHalfWidth = std::numeric_limits<double>::quiet_NaN();
   };
 
   /** The state right after the collection of index collection at t */

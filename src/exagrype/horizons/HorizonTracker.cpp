@@ -271,7 +271,8 @@ void exagrype::horizons::HorizonTracker::writeState(
   for (const double value : state.buffer) {
     file << " " << value;
   }
-  file << " " << state.nextHalfWidth << " " << _previousSurfaces.size();
+  file << " " << state.nextHalfWidth << " " << state.pendingHalfWidth << " "
+       << _previousSurfaces.size();
   for (const auto& [id, surface] : _previousSurfaces) {
     const auto& centre = surface.referencePoint;
     file << " " << id << " " << surface.lMax << " " << centre.x << " "
@@ -316,7 +317,8 @@ bool exagrype::horizons::HorizonTracker::readState(const std::string& line) {
   for (double& value : state.buffer) {
     value = tokens.number();
   }
-  state.nextHalfWidth = tokens.number();
+  state.nextHalfWidth    = tokens.number();
+  state.pendingHalfWidth = tokens.number();
   PreviousSurfaces surfaces;
   const int        numberOfSurfaces = tokens.count(1000);
   for (int s = 0; s < numberOfSurfaces; s++) {
@@ -356,6 +358,11 @@ bool exagrype::horizons::HorizonTracker::readState(const std::string& line) {
   if (std::isfinite(state.nextHalfWidth)) {
     buffer.setBox(buffer.centre(), state.nextHalfWidth);
   }
+  // What the next collection applies, and nothing a search before the
+  // restart has asked for
+  buffer.requestHalfWidth(
+    std::isfinite(state.pendingHalfWidth) ? state.pendingHalfWidth : 0.0
+  );
   // The collection of the checkpoint is over: no retry of it
   buffer.requestRetry(false);
   return true;
@@ -464,6 +471,8 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
   }
   // Centre of the next collection, which the auto size measures from
   const Point nextBox = buffer.centre();
+  // The size the previous search asked for, however long it took
+  const double waitedBefore = wait();
   buffer.applyPendingHalfWidth();
   buffer.synchronise();
 
@@ -509,8 +518,14 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
     );
     State record = collected;
     if (configuration.autoSize) {
-      record.nextHalfWidth = std::min(wanted, configuration.maxHalfWidth);
-      RegionBuffer::getInstance().requestHalfWidth(record.nextHalfWidth);
+      const double next = std::min(wanted, configuration.maxHalfWidth);
+      // An asynchronous search's size takes effect one collection later
+      if (configuration.async) {
+        record.pendingHalfWidth = next;
+      } else {
+        record.nextHalfWidth = next;
+      }
+      RegionBuffer::getInstance().requestHalfWidth(next);
     }
     outcome->needsMoreData   = needsMoreData(result, margin, minMargin);
     outcome->found           = horizon.found;
@@ -547,7 +562,8 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
         << (result.message.empty() ? "" : ": ") << result.message
     );
   };
-  const double waited = run(std::move(search), configuration.async);
+  const double waited = waitedBefore
+                        + run(std::move(search), configuration.async);
 
   const bool mayRetry = configuration.retry and not configuration.async
                         and _retries < configuration.maxRetries;
@@ -710,6 +726,8 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
       nextBox = box;
     }
   }
+  // The size the previous search asked for, however long it took
+  const double waitedBefore = wait();
   buffer.applyPendingHalfWidth();
   buffer.synchronise();
 
@@ -745,8 +763,14 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
           motion,
           minMargin
         );
-        record.nextHalfWidth = std::min(wanted, configuration.maxHalfWidth);
-        RegionBuffer::getInstance().requestHalfWidth(record.nextHalfWidth);
+        const double next = std::min(wanted, configuration.maxHalfWidth);
+        // An asynchronous search's size takes effect one collection later
+        if (configuration.async) {
+          record.pendingHalfWidth = next;
+        } else {
+          record.nextHalfWidth = next;
+        }
+        RegionBuffer::getInstance().requestHalfWidth(next);
       }
 
       std::vector<Row> rows;
@@ -806,7 +830,8 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
           << (result.message.empty() ? "" : ": ") << result.message
       );
     };
-  const double waited = run(std::move(search), configuration.async);
+  const double waited = waitedBefore
+                        + run(std::move(search), configuration.async);
   if (syncAfterSearch) {
     buffer.applyPendingHalfWidth();
     buffer.synchronise();

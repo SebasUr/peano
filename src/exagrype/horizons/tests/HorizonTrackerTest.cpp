@@ -71,7 +71,10 @@ namespace {
       {{-c + 0.013, -s + 0.007, 0.0}, 0.5}};
   }
 
-  HorizonTracker::Configuration configuration(const std::string& prefix) {
+  HorizonTracker::Configuration configuration(
+    const std::string& prefix,
+    bool               async = false
+  ) {
     return {
       .blackHoles = {{0.613, 0.007, 0.0, 0.5}, {-0.587, 0.007, 0.0, 0.5}},
       .interval         = 1.0,
@@ -79,6 +82,7 @@ namespace {
       .follow           = true,
       .autoSize         = true,
       .maxHalfWidth     = 1.3,
+      .async            = async,
       .outputFilePrefix = prefix};
   }
 
@@ -96,6 +100,24 @@ namespace {
     }
     HorizonTracker::getInstance().collect(t, configuration);
   }
+
+  struct Output {
+    std::vector<std::string> horizons;
+    std::vector<std::string> state;
+  };
+
+  /** Collect at the times, then the lines of the output and the state */
+  Output collectAll(
+    const std::vector<double>&           times,
+    const HorizonTracker::Configuration& configuration
+  ) {
+    for (const double t : times) {
+      collect(t, configuration);
+    }
+    HorizonTracker::getInstance().wait();
+    const std::string& prefix = configuration.outputFilePrefix;
+    return {linesOf(prefix + ".csv"), linesOf(prefix + "-state.txt")};
+  }
 } // namespace
 
 
@@ -110,6 +132,7 @@ void exagrype::horizons::tests::HorizonTrackerTest::run() {
   }
   testMethod(testRestartWithoutState);
   testMethod(testRestartRepeatsTheCollections);
+  testMethod(testRestartRepeatsTheAsynchronousCollections);
 }
 
 
@@ -130,34 +153,39 @@ void exagrype::horizons::tests::HorizonTrackerTest::testRestartWithoutState() {
 
 void exagrype::horizons::tests::HorizonTrackerTest::
   testRestartRepeatsTheCollections() {
-  const std::string                   prefix  = outputFilePrefix("restart");
-  const HorizonTracker::Configuration c       = configuration(prefix);
+  checkRestart(false);
+}
+
+
+void exagrype::horizons::tests::HorizonTrackerTest::
+  testRestartRepeatsTheAsynchronousCollections() {
+  checkRestart(true);
+}
+
+
+void exagrype::horizons::tests::HorizonTrackerTest::checkRestart(bool async) {
+  const std::string prefix = outputFilePrefix(
+    async ? "restart-async" : "restart"
+  );
+  const HorizonTracker::Configuration c = configuration(prefix, async);
   HorizonTracker&                     tracker = HorizonTracker::getInstance();
   RegionBuffer::getInstance().setBox({0.0, 0.0, 0.0}, 1.3);
   tracker.restore(0.0, prefix);
-  for (const double t : {0.0, 1.0, 2.0, 3.0}) {
-    collect(t, c);
-  }
-  tracker.wait();
-  const std::vector<std::string> horizons = linesOf(prefix + ".csv");
-  const std::vector<std::string> state    = linesOf(prefix + "-state.txt");
-  validate(state.size() == 4);
+  const Output output = collectAll({0.0, 1.0, 2.0, 3.0}, c);
+  validate(output.state.size() == 4);
 
   // A checkpoint at 1.5 holds the first two collections. The box is the
-  // one the second collection has left behind.
+  // one the second collection has left behind, and an asynchronous search
+  // still has the size of the second one to apply.
   RegionBuffer::getInstance().setBox({0.0, 0.0, 0.0}, 0.1);
   tracker.restore(1.5, prefix);
   validate(linesOf(prefix + "-state.txt").size() == 2);
   validate(linesOf(prefix + "-timing.csv").size() == 3);
   validate(RegionBuffer::getInstance().halfWidth() > 0.1);
-  for (const double t : {2.0, 3.0}) {
-    collect(t, c);
+  const Output restarted = collectAll({2.0, 3.0}, c);
+  validate(restarted.horizons.size() == output.horizons.size());
+  for (std::size_t i = 0; i < output.horizons.size(); i++) {
+    validateEqualsWithParams1(restarted.horizons[i], output.horizons[i], i);
   }
-  tracker.wait();
-  const std::vector<std::string> restarted = linesOf(prefix + ".csv");
-  validate(restarted.size() == horizons.size());
-  for (std::size_t i = 0; i < horizons.size(); i++) {
-    validateEqualsWithParams1(restarted[i], horizons[i], i);
-  }
-  validate(linesOf(prefix + "-state.txt") == state);
+  validate(restarted.state == output.state);
 }

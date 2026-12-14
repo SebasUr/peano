@@ -23,8 +23,9 @@ namespace exagrype {
  * (HorizonTracker::restore()), and collects the third and the fourth once
  * more. The output has to be the same as without the restart: it holds the
  * lines up to the checkpoint once, and the punctures, surfaces and box the
- * tracker has taken over lead to the same horizons. A restart without a
- * state starts afresh.
+ * tracker has taken over lead to the same horizons. This also holds for
+ * the search in the background, whose size of the box takes effect one
+ * collection later. A restart without a state starts afresh.
  *
  * Unlike the tests next to it, which are programs of their own and build
  * without Peano, this one runs the tracker itself and is part of the unit
@@ -35,6 +36,10 @@ class exagrype::horizons::tests::HorizonTrackerTest:
 private:
   void testRestartWithoutState();
   void testRestartRepeatsTheCollections();
+  /** The same with the search in the background */
+  void testRestartRepeatsTheAsynchronousCollections();
+
+  void checkRestart(bool async);
 
 public:
   HorizonTrackerTest();
