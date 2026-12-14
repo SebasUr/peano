@@ -238,6 +238,98 @@ std::optional<exagrype::horizons::Point> exagrype::horizons::
 }
 
 
+std::vector<exagrype::horizons::MinimumOfPhi> exagrype::horizons::
+  minimaOfPhi(const Region& region) {
+  std::vector<MinimumOfPhi> candidates;
+  std::vector<double>       sizes;
+  for (const Patch& patch : region.patches) {
+    const int    n     = patch.volumesPerAxis;
+    const double h     = patch.volumeSize();
+    const auto   phiOf = [&](int i, int j, int k) {
+      return patch.values[((k * n + j) * n + i) * Fields + Phi];
+    };
+    for (int k = 0; k < n; k++) {
+      for (int j = 0; j < n; j++) {
+        for (int i = 0; i < n; i++) {
+          const double phi = phiOf(i, j, k);
+          if (not std::isfinite(phi)) {
+            continue;
+          }
+          const Point centre = {
+            patch.offset[0] + (i + 0.5) * h,
+            patch.offset[1] + (j + 0.5) * h,
+            patch.offset[2] + (k + 0.5) * h};
+          // Neighbours within the patch first, as they are cheap
+          bool               minimum = true;
+          std::vector<Point> outside;
+          for (int d = 0; d < 3 and minimum; d++) {
+            for (const int step : {-1, 1}) {
+              int index[3] = {i, j, k};
+              index[d] += step;
+              if (index[d] >= 0 and index[d] < n) {
+                const double other = phiOf(index[0], index[1], index[2]);
+                minimum = minimum and std::isfinite(other) and other >= phi;
+              } else {
+                Point next = centre;
+                next[d] += step * h;
+                outside.push_back(next);
+              }
+            }
+          }
+          for (const Point& next : outside) {
+            const std::optional<Volume> neighbour = minimum
+                                                      ? volumeAt(region, next)
+                                                      : std::nullopt;
+            minimum = minimum and neighbour.has_value()
+                      and std::isfinite(neighbour->phi)
+                      and neighbour->phi >= phi;
+          }
+          if (minimum) {
+            const std::optional<Point>
+              position = locatePuncture(region, centre, h);
+            candidates.push_back(
+              {.position = position.value_or(centre), .phi = phi}
+            );
+            sizes.push_back(h);
+          }
+        }
+      }
+    }
+  }
+
+  // Volumes of equal phi, e.g. on both sides of a puncture on a face, are
+  // one minimum: the lower one stays
+  std::vector<std::size_t> order(candidates.size());
+  for (std::size_t m = 0; m < order.size(); m++) {
+    order[m] = m;
+  }
+  std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+    return candidates[a].phi < candidates[b].phi;
+  });
+  std::vector<MinimumOfPhi> result;
+  std::vector<double>       kept;
+  for (const std::size_t m : order) {
+    bool distinct = true;
+    for (std::size_t r = 0; r < result.size(); r++) {
+      distinct = distinct
+                 and distance(candidates[m].position, result[r].position)
+                       > 2.0 * std::max(sizes[m], kept[r]);
+    }
+    if (distinct) {
+      result.push_back(candidates[m]);
+      kept.push_back(sizes[m]);
+    }
+  }
+  return result;
+}
+
+
+std::optional<double> exagrype::horizons::
+  phiAt(const Region& region, const Point& x) {
+  return phiOfVolume(region, x);
+}
+
+
 exagrype::horizons::Point exagrype::horizons::PunctureTrack::predict(double t
 ) const {
   Point result;

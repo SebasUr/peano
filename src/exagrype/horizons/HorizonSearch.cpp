@@ -846,18 +846,20 @@ std::vector<exagrype::horizons::Point> exagrype::horizons::trackPunctures(
   const Region&             region,
   const std::vector<Point>& positions
 ) {
+  const auto distance = [](const Point& a, const Point& b) {
+    return std::sqrt(
+      (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1])
+      + (a[2] - b[2]) * (a[2] - b[2])
+    );
+  };
   const double       volume = smallestVolume(region);
   std::vector<Point> result = positions;
+  std::vector<bool>  lost(positions.size(), false);
   for (std::size_t i = 0; i < positions.size(); i++) {
     double closest = std::numeric_limits<double>::infinity();
     for (std::size_t j = 0; j < positions.size(); j++) {
       if (j != i) {
-        double squared = 0.0;
-        for (int d = 0; d < 3; d++) {
-          squared += (positions[i][d] - positions[j][d])
-                     * (positions[i][d] - positions[j][d]);
-        }
-        closest = std::min(closest, std::sqrt(squared));
+        closest = std::min(closest, distance(positions[i], positions[j]));
       }
     }
     const std::optional<Point> found = locatePuncture(
@@ -867,9 +869,49 @@ std::vector<exagrype::horizons::Point> exagrype::horizons::trackPunctures(
     );
     if (found.has_value()) {
       result[i] = *found;
+    } else {
+      lost[i] = true;
     }
   }
-  return result;
+  if (std::find(lost.begin(), lost.end(), true) == lost.end()) {
+    return result;
+  }
+
+  const std::vector<MinimumOfPhi> minima = minimaOfPhi(region);
+  std::vector<bool>               taken(minima.size(), false);
+  for (std::size_t m = 0; m < minima.size(); m++) {
+    for (std::size_t i = 0; i < positions.size(); i++) {
+      if (not lost[i]
+          and distance(minima[m].position, result[i]) <= 2.0 * volume) {
+        taken[m] = true;
+      }
+    }
+  }
+  while (true) {
+    double      shortest = std::numeric_limits<double>::infinity();
+    std::size_t puncture = 0;
+    std::size_t minimum  = 0;
+    for (std::size_t i = 0; i < positions.size(); i++) {
+      const std::optional<double> phiThere = phiAt(region, positions[i]);
+      if (not lost[i] or not phiThere.has_value()) {
+        continue;
+      }
+      for (std::size_t m = 0; m < minima.size(); m++) {
+        const double d = distance(minima[m].position, positions[i]);
+        if (not taken[m] and minima[m].phi < *phiThere and d < shortest) {
+          shortest = d;
+          puncture = i;
+          minimum  = m;
+        }
+      }
+    }
+    if (not std::isfinite(shortest)) {
+      return result;
+    }
+    result[puncture] = minima[minimum].position;
+    lost[puncture]   = false;
+    taken[minimum]   = true;
+  }
 }
 
 

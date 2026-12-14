@@ -463,6 +463,55 @@ namespace exagrype::horizons::tests::tracking {
     }
 
     /**
+     * Binaries on circular orbits of separation 1, collected every step
+     * degrees of the orbit. The punctures move further than half their
+     * separation between two collections, out of the window of the
+     * tracking, already from the first collection on, before any velocity
+     * is known. Before, the light puncture stayed where it was. Each
+     * puncture has to be followed with its own identity at every
+     * collection. Equal masses are ambiguous from a quarter orbit on, as
+     * the wells are then as close to the old position of the other
+     * puncture as to their own.
+     */
+    void testCircularOrbits() {
+      using Case = std::pair<double, double>;
+      const std::initializer_list<Case> cases{
+        {1.0, 75.0}, {4.0, 110.0}, {10.0, 150.0}};
+      for (const auto [ratio, step] : cases) {
+        const double heavy = ratio / (1.0 + ratio);
+        const double light = 1.0 / (1.0 + ratio);
+        const Point  offset = {0.013, 0.007, 0.0};
+        const auto   orbit  = [&](double angle) {
+          const double c = std::cos(angle), s = std::sin(angle);
+          return std::vector<Puncture>{
+            {{light * c + offset[0], light * s + offset[1], 0.0}, heavy},
+            {{-heavy * c + offset[0], -heavy * s + offset[1], 0.0}, light}};
+        };
+        std::vector<Point> positions;
+        for (const Puncture& p : orbit(0.0)) {
+          positions.push_back(p.position);
+        }
+        double worst = 0.0;
+        for (int k = 1; k <= 12; k++) {
+          const std::vector<Puncture> truth = orbit(k * step * M_PI / 180.0);
+          const Region region = makeRegion(
+            brillLindquist(truth), {0.0, 0.0, 0.0}, 1.3, 3, 10
+          );
+          positions = trackPunctures(region, positions);
+          for (std::size_t i = 0; i < 2; i++) {
+            worst = std::max(worst, distance(positions[i], truth[i].position));
+          }
+          assert(worst < 0.5 * smallestVolume(region));
+        }
+        std::cout << "  mass ratio " << ratio << ", " << step
+                  << " degrees per collection: largest error " << worst
+                  << std::endl;
+      }
+      std::cout << "Binaries on circular orbits keep their punctures"
+                << std::endl;
+    }
+
+    /**
      * Review issues 5 and 6: one black hole drifts across a box which does
      * not follow it, and auto size picks the half width of the next
      * collection. It has to account for the distance from the box centre, or
@@ -502,6 +551,7 @@ int main(int argc, char** argv) {
   std::size_t                    ran = 0;
   std::cout << "Horizon tracking tests begin..." << std::endl;
   for (const auto& [name, test] : std::initializer_list<std::pair<const char*, void (*)()>>{
+         {"circular-orbits", testCircularOrbits},
          {"degenerate", testDegenerateCollections},
          {"drift", testDriftWithoutFollow},
          {"head-on", testHeadOnSequence},
@@ -520,7 +570,7 @@ int main(int argc, char** argv) {
   }
   // A misspelt name would otherwise pass without testing anything
   if (not selected.empty() and ran != selected.size()) {
-    std::cerr << "Unknown test name: the tests are degenerate, drift, head-on, random-binaries, three and unequal" << std::endl;
+    std::cerr << "Unknown test name: the tests are circular-orbits, degenerate, drift, head-on, random-binaries, three and unequal" << std::endl;
     return 1;
   }
   std::cout << "All horizon tracking tests completed." << std::endl;

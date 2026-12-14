@@ -147,6 +147,32 @@ namespace exagrype::horizons::tests::punctures {
                 << std::endl;
     }
 
+    /**
+     * The wells of all punctures, also of one on a face between two
+     * volumes and patches, whose two volumes have the same phi. The border
+     * of the region, where phi is lowest along the slope, adds no minimum,
+     * and neither does a non-finite volume.
+     */
+    void testMinimaOfPhi() {
+      const Point a = {0.5, 0.25, 0.0}, b = {-0.4, -0.3, 0.1};
+      Region      region = makeUnitRegion([a, b](const Point& x) {
+        return std::min(well(a)(x), well(b, 0.3)(x));
+      });
+      setPhi(region, {0.9, -0.9, -0.9}, NaN);
+      const std::vector<MinimumOfPhi> minima = minimaOfPhi(region);
+      assert(minima.size() == 2);
+      assert(distance(minima[0].position, a) < Tolerance);
+      assert(distance(minima[1].position, b) < Tolerance);
+      assert(minima[0].phi < minima[1].phi);
+
+      assert(minimaOfPhi(Region{}).empty());
+      assert(minimaOfPhi(makeUnitRegion([](const Point& x) {
+               return x[0];
+             })).empty());
+      std::cout << "The local minima of phi are the wells of the punctures"
+                << std::endl;
+    }
+
     void testJumpsOfThePuncture() {
       // The black hole sat at b at t = 1 and moves along x with speed 0.1
       const Point   a = {-0.5, 0.2, 0.1}, b = {0.5, -0.3, 0.6};
@@ -370,6 +396,7 @@ int main() {
   testWindow();
   testWindowWithoutPuncture();
   testShallowWellNextToDeepWell();
+  testMinimaOfPhi();
   testJumpsOfThePuncture();
   testVelocity();
   testNonFiniteNeighbours();

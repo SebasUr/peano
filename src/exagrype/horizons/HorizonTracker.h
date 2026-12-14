@@ -118,9 +118,8 @@ private:
   /**
    * Several black holes
    *
-   * Track every puncture (minimum of phi within half the distance to the
-   * closest other puncture, at least two volumes, around its last position)
-   * and run the finder's N-hole workflow, i.e. individual plus common
+   * Track every puncture (trackPunctures()) and run the finder's N-hole
+   * workflow, i.e. individual plus common
    * horizons. Punctures closer than two volumes have merged: from then on,
    * they are one black hole with the id of their common horizon.
    *

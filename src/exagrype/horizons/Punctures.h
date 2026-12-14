@@ -67,6 +67,26 @@ namespace exagrype {
       double        window = std::numeric_limits<double>::infinity()
     );
 
+    /** A local minimum of phi, see minimaOfPhi() */
+    struct MinimumOfPhi {
+      Point  position;
+      double phi;
+    };
+
+    /**
+     * Local minima of phi over the region, e.g. the wells of all punctures
+     *
+     * A volume is a minimum if its six neighbours are in the region, are
+     * finite and have no smaller phi, so the region's border and holes in
+     * it add no minima. Its position is refined as in locatePuncture().
+     * Minima within two volumes of a lower one are the same minimum, e.g.
+     * the two volumes on both sides of a puncture on a face.
+     */
+    std::vector<MinimumOfPhi> minimaOfPhi(const Region& region);
+
+    /** phi of the volume which contains x, if any */
+    std::optional<double> phiAt(const Region& region, const Point& x);
+
     /** Position and velocity of a puncture at its last measurement */
     struct PunctureTrack {
       bool   measured = false;

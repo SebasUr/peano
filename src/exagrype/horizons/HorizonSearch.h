@@ -362,11 +362,22 @@ namespace exagrype {
      * Follow several punctures into a new region
      *
      * Each puncture is the minimum of phi within half the distance to the
-     * closest other puncture, at least two volumes, of its last position.
-     * A puncture without data there keeps its last position, as does a
-     * puncture where phi has no minimum within that distance
-     * (locatePuncture()), e.g. a light black hole which the mesh does not
-     * resolve next to a heavy one.
+     * closest other puncture, at least two volumes, of its last position
+     * (locatePuncture()).
+     *
+     * On an orbit, a puncture may move further than that between two
+     * collections. Extrapolating along its velocity does not help there:
+     * after a step of angle a on a circle of radius r, the extrapolation is
+     * 2r(1 - cos a) off and the last position 2r sin(a/2), so both fail from
+     * the same step on, and the first collection has no velocity yet. A
+     * puncture which is not within its window hence takes the closest local
+     * minimum of phi (minimaOfPhi()) which no other puncture holds and
+     * which is lower than phi at its last position. If several are lost,
+     * the closest pair of puncture and minimum goes first.
+     *
+     * A puncture keeps its last position if there is no data there, or if
+     * there is no such minimum, e.g. a light black hole which the mesh does
+     * not resolve next to a heavy one.
      */
     std::vector<Point> trackPunctures(
       const Region&             region,
