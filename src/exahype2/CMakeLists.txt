@@ -22,6 +22,11 @@ foreach(mode IN LISTS PEANO_BUILD_TYPES)
       target_link_libraries(ExaHyPE2Core${dimension}d_${mode_lower} PRIVATE ToolboxLoadBalancing${dimension}d_${mode_lower})
     endif()
 
+    # The CheckpointReader copies patch data with toolbox::blockstructured.
+    if(ENABLE_BLOCKSTRUCTURED)
+      target_link_libraries(ExaHyPE2Core${dimension}d_${mode_lower} PRIVATE ToolboxBlockStructured${dimension}d_${mode_lower})
+    endif()
+
     install(TARGETS ExaHyPE2Core${dimension}d_${mode_lower}
       EXPORT                      ${PROJECT_NAME}Targets
       RUNTIME DESTINATION         ${CMAKE_INSTALL_BINDIR}
