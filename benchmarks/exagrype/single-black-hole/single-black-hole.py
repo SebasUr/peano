@@ -13,7 +13,7 @@ is configurable on the command line:
 - the task graph compiler (--compiler),
 - the build variant (--variant), which picks the compile mode and the size of
   the setup, and
-- the final time (--end-time),
+- the final time (--end-time) and a restart from a checkpoint (--restart),
 - the apparent-horizon finder on the data in memory (--ahf-*), a
   moving black hole (--boost) or a binary (--binary-*), and a refinement
   which follows the punctures (--amr-follow).
@@ -248,6 +248,15 @@ def parse_arguments():
         type=int,
         default=10,
         help="Significant digits per value in the visualisation snapshots. Checkpoints are lossless.",
+    )
+    time.add_argument(
+        "--restart",
+        type=float,
+        nargs="?",
+        const=-1.0,
+        default=None,
+        metavar="T",
+        help="Continue from the checkpoint at time T in the output directory, or from the latest one without T, instead of the initial data. The horizon finder continues from its state at that checkpoint.",
     )
 
     ahf = parser.add_argument_group(
@@ -567,6 +576,12 @@ def create_numerical_scheme(solver, arguments):
         volume_size=arguments.volume_size,
         min_volume_size=min_volume_size(arguments),
     )
+    if arguments.restart is not None:
+        solver.grid_construction = package.LoadCheckpoint(
+            solver,
+            output_path=arguments.output_directory,
+            time_stamp=arguments.restart if arguments.restart >= 0.0 else None,
+        )
     if arguments.checkpoint_interval > 0.0:
         solver.add_plotter(
             package.WriteCheckpoint(

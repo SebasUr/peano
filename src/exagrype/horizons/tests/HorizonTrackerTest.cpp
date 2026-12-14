@@ -1,0 +1,163 @@
+// This file is part of the ExaGRyPE project. For conditions of distribution and
+// use, please see the copyright notice at www.peano-framework.org
+#include "HorizonTrackerTest.h"
+
+#include "exagrype/horizons/HorizonTracker.h"
+#include "exagrype/horizons/RegionBuffer.h"
+#include "regions.h"
+#include "tarch/mpi/Rank.h"
+#include "tarch/tests/TestMacros.h"
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+
+namespace {
+  using ::exagrype::horizons::HorizonTracker;
+  using ::exagrype::horizons::Patch;
+  using ::exagrype::horizons::Region;
+  using ::exagrype::horizons::RegionBuffer;
+  using ::exagrype::horizons::tests::Puncture;
+
+  /** Output files of a test of its own, without those of an earlier run */
+  std::string outputFilePrefix(const std::string& name) {
+    const std::string prefix = (std::filesystem::temp_directory_path()
+                                / ("exagrype-horizon-tracker-test-" + name))
+                                 .string();
+    for (const char* suffix : {".csv", "-timing.csv", "-state.txt"}) {
+      std::filesystem::remove(prefix + suffix);
+    }
+    return prefix;
+  }
+
+  /**
+   * Lines of a file. Without the column of the finder's seconds, which
+   * differ from run to run, if the file is the output of the horizons.
+   */
+  std::vector<std::string> linesOf(const std::string& fileName) {
+    std::ifstream            file(fileName);
+    std::vector<std::string> result;
+    std::string              line;
+    int                      seconds = -1;
+    while (std::getline(file, line)) {
+      std::vector<std::string> fields;
+      std::istringstream       stream(line);
+      for (std::string field; std::getline(stream, field, ',');) {
+        fields.push_back(field);
+      }
+      for (int i = 0; result.empty() and i < static_cast<int>(fields.size());
+           i++) {
+        seconds = fields[i] == "finder_seconds" ? i : seconds;
+      }
+      std::string kept;
+      for (int i = 0; i < static_cast<int>(fields.size()); i++) {
+        kept += i == seconds ? std::string(",") : fields[i] + ",";
+      }
+      result.push_back(kept);
+    }
+    return result;
+  }
+
+  /** Equal masses at separation 1.2, 40 degrees of the orbit per unit time */
+  std::vector<Puncture> orbit(double t) {
+    const double angle = t * 40.0 * M_PI / 180.0;
+    const double c = 0.6 * std::cos(angle), s = 0.6 * std::sin(angle);
+    return {
+      {{c + 0.013, s + 0.007, 0.0}, 0.5},
+      {{-c + 0.013, -s + 0.007, 0.0}, 0.5}};
+  }
+
+  HorizonTracker::Configuration configuration(const std::string& prefix) {
+    return {
+      .blackHoles = {{0.613, 0.007, 0.0, 0.5}, {-0.587, 0.007, 0.0, 0.5}},
+      .interval         = 1.0,
+      .search           = {.lMax = 2},
+      .follow           = true,
+      .autoSize         = true,
+      .maxHalfWidth     = 1.3,
+      .outputFilePrefix = prefix};
+  }
+
+  /** The collection at t of the data of the orbit, as the plot sweep does */
+  void collect(double t, const HorizonTracker::Configuration& configuration) {
+    Region region = ::exagrype::horizons::tests::makeRegion(
+      ::exagrype::horizons::tests::brillLindquist(orbit(t)),
+      {0.0, 0.0, 0.0},
+      1.3,
+      3,
+      10
+    );
+    for (Patch& patch : region.patches) {
+      RegionBuffer::getInstance().add(std::move(patch));
+    }
+    HorizonTracker::getInstance().collect(t, configuration);
+  }
+} // namespace
+
+
+exagrype::horizons::tests::HorizonTrackerTest::HorizonTrackerTest():
+  TestCase("exagrype::horizons::tests::HorizonTrackerTest") {}
+
+
+void exagrype::horizons::tests::HorizonTrackerTest::run() {
+  // Every rank would add the whole region
+  if (tarch::mpi::Rank::getInstance().getNumberOfRanks() > 1) {
+    return;
+  }
+  testMethod(testRestartWithoutState);
+  testMethod(testRestartRepeatsTheCollections);
+}
+
+
+void exagrype::horizons::tests::HorizonTrackerTest::testRestartWithoutState() {
+  const std::string prefix = outputFilePrefix("without-state");
+  HorizonTracker&   tracker = HorizonTracker::getInstance();
+  RegionBuffer::getInstance().setBox({0.0, 0.0, 0.0}, 1.3);
+  tracker.restore(3.0, prefix);
+  collect(3.0, configuration(prefix));
+  tracker.wait();
+  // A file of its own, which starts with the header
+  const std::vector<std::string> lines = linesOf(prefix + ".csv");
+  validate(lines.size() >= 3);
+  validate(lines[0].rfind("t,retry,id,", 0) == 0);
+  validate(linesOf(prefix + "-state.txt").size() == 1);
+}
+
+
+void exagrype::horizons::tests::HorizonTrackerTest::
+  testRestartRepeatsTheCollections() {
+  const std::string                   prefix  = outputFilePrefix("restart");
+  const HorizonTracker::Configuration c       = configuration(prefix);
+  HorizonTracker&                     tracker = HorizonTracker::getInstance();
+  RegionBuffer::getInstance().setBox({0.0, 0.0, 0.0}, 1.3);
+  tracker.restore(0.0, prefix);
+  for (const double t : {0.0, 1.0, 2.0, 3.0}) {
+    collect(t, c);
+  }
+  tracker.wait();
+  const std::vector<std::string> horizons = linesOf(prefix + ".csv");
+  const std::vector<std::string> state    = linesOf(prefix + "-state.txt");
+  validate(state.size() == 4);
+
+  // A checkpoint at 1.5 holds the first two collections. The box is the
+  // one the second collection has left behind.
+  RegionBuffer::getInstance().setBox({0.0, 0.0, 0.0}, 0.1);
+  tracker.restore(1.5, prefix);
+  validate(linesOf(prefix + "-state.txt").size() == 2);
+  validate(linesOf(prefix + "-timing.csv").size() == 3);
+  validate(RegionBuffer::getInstance().halfWidth() > 0.1);
+  for (const double t : {2.0, 3.0}) {
+    collect(t, c);
+  }
+  tracker.wait();
+  const std::vector<std::string> restarted = linesOf(prefix + ".csv");
+  validate(restarted.size() == horizons.size());
+  for (std::size_t i = 0; i < horizons.size(); i++) {
+    validateEqualsWithParams1(restarted[i], horizons[i], i);
+  }
+  validate(linesOf(prefix + "-state.txt") == state);
+}

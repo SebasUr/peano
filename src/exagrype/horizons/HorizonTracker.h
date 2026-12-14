@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -31,7 +32,8 @@ namespace exagrype {
  * moves and resizes the box for the next collection and runs the finder.
  * Each collection appends one line per horizon to <prefix>.csv and one line
  * to <prefix>-timing.csv, which records how long the collection blocked the
- * simulation.
+ * simulation, and its state to <prefix>-state.txt, from which a simulation
+ * restarted from a checkpoint continues (restore()).
  *
  * The finder only runs on the global master: blocking or, with
  * Configuration::async, in a background thread, while the simulation goes
@@ -82,6 +84,28 @@ public:
    */
   void collect(double t, const Configuration& configuration);
 
+  /**
+   * Continue from a checkpoint at time t
+   *
+   * The global master takes the state of the last collection up to t from
+   * <prefix>-state.txt: the punctures with their groups and velocities, the
+   * surfaces the next search starts from and the box. It drops the lines
+   * after t from the output files, which a run beyond the checkpoint has
+   * written, and the following collections append to them. The other ranks
+   * take over the box. Without such a state, the tracker starts afresh as
+   * at the first collection and says so.
+   *
+   * The state is not part of the checkpoint's meta data: every rank writes
+   * them into its own file, the checkpoint reader takes them from whichever
+   * file comes first, and only the global master knows the punctures and
+   * surfaces.
+   *
+   * Collective: the solver calls it on all ranks once it has restored its
+   * time stamps from a checkpoint
+   * (exahype2.api.Solver.Solver.Plotter.create_restore_from_checkpoint()).
+   */
+  void restore(double t, const std::string& outputFilePrefix);
+
   /** Wait for the running search, if any. Returns the seconds waited. */
   double wait();
 
@@ -119,9 +143,9 @@ private:
    * Several black holes
    *
    * Track every puncture (trackPunctures()) and run the finder's N-hole
-   * workflow, i.e. individual plus common
-   * horizons. Punctures closer than two volumes have merged: from then on,
-   * they are one black hole with the id of their common horizon.
+   * workflow, i.e. individual plus common horizons. Punctures closer than
+   * two volumes have merged: from then on, they are one black hole with the
+   * id of their common horizon.
    *
    * With follow, the box moves to the centre of the positions predicted for
    * the next collection. With autoSize, every horizon found has to fit in,
@@ -133,6 +157,33 @@ private:
   /** Run search now or in the background. Returns the seconds waited for the
    * previous search. */
   double run(std::function<void()>&& search, bool async);
+
+  /** What restore() takes over from a collection, besides the surfaces */
+  struct State {
+    double                        t          = 0.0;
+    int                           collection = 0;
+    int                           retries    = 0;
+    double                        lastTime   = 0.0;
+    std::vector<Point>            positions;
+    std::vector<Point>            velocities;
+    std::vector<std::vector<int>> groups;
+    RegionBuffer::State           buffer{};
+    /** What the search asked for with autoSize, else not finite */
+    double nextHalfWidth = std::numeric_limits<double>::quiet_NaN();
+  };
+
+  /** The state right after the collection of index collection at t */
+  State state(double t, int collection) const;
+
+  /**
+   * Append state and the previous surfaces to <prefix>-state.txt as one
+   * line of numbers and ids, see restore(). The search calls it once it has
+   * updated the surfaces.
+   */
+  void writeState(const std::string& prefix, const State& state) const;
+
+  /** Take over a line of writeState(). False if it is broken. */
+  bool readState(const std::string& line);
 
   struct Row;
   void writeHorizons(

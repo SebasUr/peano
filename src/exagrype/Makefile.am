@@ -21,6 +21,7 @@ ExaGRyPESources = \
   horizons/HorizonTracker.cpp \
   horizons/Punctures.cpp \
   horizons/RegionBuffer.cpp \
+  horizons/tests/HorizonTrackerTest.cpp \
   initialvalues/ApplyTwoPunctures.cpp \
   initialvalues/InitialValues.cpp \
   scalarfield/ScalarFieldKernels.cpp

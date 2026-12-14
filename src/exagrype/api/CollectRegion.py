@@ -188,6 +188,13 @@ class CollectRegion(Solver.Plotter):
     "-timing.csv", which records how long the collection blocked the
     simulation.
 
+    A simulation which continues from a checkpoint
+    (@ref exahype2.api.blockstructured.LoadCheckpoint) continues the
+    collections as well: the tracker takes the punctures, the surfaces and
+    the box of the last collection up to the checkpoint from
+    output_file_prefix() + "-state.txt", which every collection extends, and
+    appends to the output files (exagrype::horizons::HorizonTracker::restore()).
+
     With one black hole, the finder looks for its horizon. With two or more,
     it runs its N-hole workflow, i.e. individual plus common horizons.
     Punctures closer than two volumes have merged and count as one black hole
@@ -396,6 +403,17 @@ class CollectRegion(Solver.Plotter):
     def output_file_prefix(self):
         return os.path.join(self._output_path, self._filename + "-" + self._solver.name)
 
+    def create_restore_from_checkpoint(self):
+        """!
+        Continue the collections from the state of the last one up to the
+        checkpoint, see exagrype::horizons::HorizonTracker::restore()
+        """
+        return (
+            "  ::exagrype::horizons::HorizonTracker::getInstance().restore(\n"
+            f'    getMinTimeStamp(), "{self.output_file_prefix()}"\n'
+            "  );\n"
+        )
+
     def construct_output(self, exahype2_project, peano_project, plot):
         assert hasattr(self._solver, "_patch"), (
             f"Solver {self._solver.name} has no attribute _patch, i.e. no "
@@ -408,6 +426,9 @@ class CollectRegion(Solver.Plotter):
                 "the one exagrype::horizons::RegionBuffer"
             )
         exahype2_project._exagrype_collect_region = self
+        header = '#include "exagrype/horizons/HorizonTracker.h"\n'
+        if header not in self._solver.user_solver_includes:
+            self._solver.add_user_solver_includes(header)
         self._add_time_interval_bookkeeping_to_solver(
             self._first_time_stamp, self._time_in_between
         )

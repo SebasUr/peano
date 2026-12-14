@@ -181,3 +181,34 @@ def test_one_collector_per_project(tmp_path):
     _collector(_solver(), tmp_path, project=project)
     with pytest.raises(ValueError):
         _collector(_solver(), tmp_path, project=project, filename="other")
+
+
+def test_restart_continues_the_collections(tmp_path):
+    solver = _solver()
+    solver.grid_construction = exahype2.api.fv.LoadCheckpoint(solver)
+    plotter, _ = _collector(solver, tmp_path, output_path="out")
+    peano_project = peano4.api.Project(["probe"], "probe", directory=str(tmp_path))
+    solver.grid_construction.construct_output(
+        types.SimpleNamespace(periodic_BC=[False] * 3),
+        peano_project,
+        peano4.api.taskgraph.Graph(),
+    )
+    (definition,) = [
+        generator("probe::AbstractCCZ4")
+        for declaration, generator in solver._abstract_solver_methods
+        if declaration.startswith("void fromCheckpointMetaData")
+    ]
+    restore = (
+        "::exagrype::horizons::HorizonTracker::getInstance().restore( "
+        'getMinTimeStamp(), "out/horizons-CCZ4" );'
+    )
+    # From the restored time stamp, before the collector moves on
+    assert _flat(definition).index(restore) < _flat(definition).index(
+        "finishCollectRegion();"
+    )
+    assert (
+        solver.user_solver_includes.count(
+            '#include "exagrype/horizons/HorizonTracker.h"'
+        )
+        == 1
+    )

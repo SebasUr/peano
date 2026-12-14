@@ -123,16 +123,18 @@ public:
   void requestRetry(bool retry);
   bool retryRequested() const;
 
-private:
   static constexpr int StateSize = 16 + 3 * MaxRefinementPoints;
   using State                    = std::array<double, StateSize>;
 
-  RegionBuffer() = default;
-
-  /** Box, puncture, retry flag and refinement points as plain numbers, see
-   * synchronise() */
+  /**
+   * Box, puncture, retry flag and refinement points as plain numbers, see
+   * synchronise() and HorizonTracker::restore()
+   */
   State state() const;
   void  setState(const State& state);
+
+private:
+  RegionBuffer() = default;
 
   /** Caller holds the semaphore */
   void storeRefinementPoints(const Point* points, int numberOfPoints);

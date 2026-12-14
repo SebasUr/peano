@@ -18,9 +18,10 @@ endif()
 string(REGEX REPLACE "([][+.*()^$?|\\\\])" "\\\\\\1" SOURCE_DIR_REGEX "${CMAKE_CURRENT_SOURCE_DIR}")
 list(FILTER SOURCES EXCLUDE REGEX "^${SOURCE_DIR_REGEX}/ahf/([^/]+/|file-input|ahf-postprocess\\.cpp)")
 list(FILTER HEADERS EXCLUDE REGEX "^${SOURCE_DIR_REGEX}/ahf/([^/]+/|file-input|ahf-postprocess\\.cpp)")
-# The tests of horizons/ are programs of their own, built by ahf/CMakeLists.txt
-list(FILTER SOURCES EXCLUDE REGEX "/horizons/tests/")
-list(FILTER HEADERS EXCLUDE REGEX "/horizons/tests/")
+# Most tests of horizons/ are programs of their own, built by
+# ahf/CMakeLists.txt. HorizonTrackerTest runs the tracker and is one of the
+# unit tests of the library.
+list(FILTER SOURCES EXCLUDE REGEX "/horizons/tests/[^/]*Tests\\.cpp$")
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SOURCES})
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${HEADERS})
 

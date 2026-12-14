@@ -3,13 +3,16 @@
 #include "HorizonTracker.h"
 
 #include "exagrype/ahf/common-horizon-search.h"
+#include "tarch/mpi/Rank.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 
 
@@ -58,6 +61,91 @@ namespace {
     std::replace(text.begin(), text.end(), '\n', ';');
     return text.empty() ? "-" : text;
   }
+
+  /** Is the time of a line later than t, up to the digits of the output? */
+  bool isAfter(double time, double t) {
+    return time > t + 1.0e-9 * std::max(1.0, std::abs(t));
+  }
+
+  /** The number a line starts with, if any, e.g. the time of a collection */
+  std::optional<double> leadingNumber(const std::string& line) {
+    char*        end   = nullptr;
+    const double value = std::strtod(line.c_str(), &end);
+    return end == line.c_str() ? std::nullopt : std::optional<double>(value);
+  }
+
+  /**
+   * Drop the lines of a file which start with a time later than t. Lines
+   * without a leading number, e.g. a header, stay.
+   */
+  void dropLinesAfter(const std::string& fileName, double t) {
+    std::ifstream in(fileName);
+    if (not in) {
+      return;
+    }
+    std::vector<std::string> kept;
+    std::string              line;
+    while (std::getline(in, line)) {
+      const std::optional<double> time = leadingNumber(line);
+      if (not time.has_value() or not isAfter(*time, t)) {
+        kept.push_back(line);
+      }
+    }
+    in.close();
+    std::ofstream out(fileName, std::ios::trunc);
+    for (const std::string& k : kept) {
+      out << k << "\n";
+    }
+  }
+
+  /** Numbers and words of a line of the state file, in order */
+  class Tokens {
+  public:
+    explicit Tokens(const std::string& line):
+      _stream(line) {}
+
+    std::string word() {
+      std::string token;
+      if (not(_stream >> token)) {
+        _broken = true;
+      }
+      return token;
+    }
+
+    /** Also nan and inf, which operator>> does not read */
+    double number() {
+      const std::string token = word();
+      char*             end   = nullptr;
+      const double      value = std::strtod(token.c_str(), &end);
+      if (token.empty() or *end != '\0') {
+        _broken = true;
+      }
+      return value;
+    }
+
+    /** A count or index below limit */
+    int count(int limit = 1000000) {
+      const double value = number();
+      if (not(value >= 0.0 and value < limit and value == std::floor(value))) {
+        _broken = true;
+        return 0;
+      }
+      return static_cast<int>(value);
+    }
+
+    Point point() {
+      const double x = number();
+      const double y = number();
+      const double z = number();
+      return {x, y, z};
+    }
+
+    bool broken() const { return _broken; }
+
+  private:
+    std::istringstream _stream;
+    bool               _broken = false;
+  };
 } // namespace
 
 
@@ -89,6 +177,189 @@ exagrype::horizons::HorizonTracker& exagrype::horizons::HorizonTracker::
 
 
 exagrype::horizons::HorizonTracker::~HorizonTracker() { wait(); }
+
+
+void exagrype::horizons::HorizonTracker::restore(
+  double             t,
+  const std::string& outputFilePrefix
+) {
+  wait();
+  RegionBuffer& buffer = RegionBuffer::getInstance();
+  if (tarch::mpi::Rank::getInstance().isGlobalMaster()) {
+    const std::string stateFile = outputFilePrefix + "-state.txt";
+    std::ifstream     file(stateFile);
+    std::string       line, last;
+    while (std::getline(file, line)) {
+      const std::optional<double> time = leadingNumber(line);
+      if (time.has_value() and not isAfter(*time, t)) {
+        last = line;
+      }
+    }
+    file.close();
+    if (last.empty() or not readState(last)) {
+      _collections = 0;
+      _retries     = 0;
+      _lastTime    = 0.0;
+      _positions.clear();
+      _velocities.clear();
+      _groups.clear();
+      _previousSurfaces.clear();
+      logWarning(
+        "restore(...)",
+        "no state of a collection up to t="
+          << t << " in " << stateFile
+          << ", the horizon tracker starts afresh and overwrites its output"
+      );
+    } else {
+      logInfo(
+        "restore(...)",
+        "t=" << t << ": continue after collection " << _collections - 1
+             << " from " << stateFile
+      );
+    }
+    for (const char* suffix : {".csv", "-timing.csv", "-state.txt"}) {
+      dropLinesAfter(outputFilePrefix + suffix, t);
+    }
+  }
+  buffer.synchronise();
+}
+
+
+exagrype::horizons::HorizonTracker::State exagrype::horizons::HorizonTracker::
+  state(double t, int collection) const {
+  return {
+    .t          = t,
+    .collection = collection,
+    .retries    = _retries,
+    .lastTime   = _lastTime,
+    .positions  = _positions,
+    .velocities = _velocities,
+    .groups     = _groups,
+    .buffer     = RegionBuffer::getInstance().state()};
+}
+
+
+void exagrype::horizons::HorizonTracker::writeState(
+  const std::string& prefix,
+  const State&       state
+) const {
+  std::ofstream file(
+    prefix + "-state.txt",
+    state.collection == 0 ? std::ios::trunc : std::ios::app
+  );
+  if (not file) {
+    logWarning("writeState(...)", "cannot write " << prefix << "-state.txt");
+    return;
+  }
+  file << std::setprecision(17) << state.t << " " << state.collection << " "
+       << state.retries << " " << state.lastTime << " "
+       << state.positions.size();
+  for (const std::vector<Point>* points : {&state.positions, &state.velocities}
+  ) {
+    for (const Point& p : *points) {
+      file << " " << p[0] << " " << p[1] << " " << p[2];
+    }
+  }
+  file << " " << state.groups.size();
+  for (const std::vector<int>& group : state.groups) {
+    file << " " << group.size();
+    for (const int i : group) {
+      file << " " << i;
+    }
+  }
+  file << " " << state.buffer.size();
+  for (const double value : state.buffer) {
+    file << " " << value;
+  }
+  file << " " << state.nextHalfWidth << " " << _previousSurfaces.size();
+  for (const auto& [id, surface] : _previousSurfaces) {
+    const auto& centre = surface.referencePoint;
+    file << " " << id << " " << surface.lMax << " " << centre.x << " "
+         << centre.y << " " << centre.z << " " << surface.minRadius << " "
+         << surface.meanRadius << " " << surface.maxRadius << " "
+         << surface.meanCoordinateRadius << " " << surface.area << " "
+         << surface.arealRadius << " " << surface.irreducibleMass << " "
+         << surface.surfaceAvailable << " " << surface.solver.converged << " "
+         << surface.solver.coefficients.size();
+    for (const double c : surface.solver.coefficients) {
+      file << " " << c;
+    }
+  }
+  file << "\n";
+}
+
+
+bool exagrype::horizons::HorizonTracker::readState(const std::string& line) {
+  Tokens tokens(line);
+  State  state;
+  state.t                    = tokens.number();
+  state.collection           = tokens.count();
+  state.retries              = tokens.count();
+  state.lastTime             = tokens.number();
+  const int numberOfPunctures = tokens.count(1000);
+  for (std::vector<Point>* points : {&state.positions, &state.velocities}) {
+    for (int i = 0; i < numberOfPunctures; i++) {
+      points->push_back(tokens.point());
+    }
+  }
+  const int numberOfGroups = tokens.count(numberOfPunctures + 1);
+  for (int g = 0; g < numberOfGroups; g++) {
+    std::vector<int> group(tokens.count(numberOfPunctures + 1));
+    for (int& i : group) {
+      i = tokens.count(numberOfPunctures);
+    }
+    state.groups.push_back(group);
+  }
+  if (tokens.count() != RegionBuffer::StateSize) {
+    return false;
+  }
+  for (double& value : state.buffer) {
+    value = tokens.number();
+  }
+  state.nextHalfWidth = tokens.number();
+  PreviousSurfaces surfaces;
+  const int        numberOfSurfaces = tokens.count(1000);
+  for (int s = 0; s < numberOfSurfaces; s++) {
+    const std::string   id = tokens.word();
+    ::exahype2::ccz4::ahf::AHFinderResult surface;
+    surface.lMax                 = tokens.count();
+    const Point centre           = tokens.point();
+    surface.referencePoint       = {centre[0], centre[1], centre[2]};
+    surface.minRadius            = tokens.number();
+    surface.meanRadius           = tokens.number();
+    surface.maxRadius            = tokens.number();
+    surface.meanCoordinateRadius = tokens.number();
+    surface.area                 = tokens.number();
+    surface.arealRadius          = tokens.number();
+    surface.irreducibleMass      = tokens.number();
+    surface.surfaceAvailable     = tokens.number() != 0.0;
+    surface.solver.converged     = tokens.number() != 0.0;
+    surface.solver.coefficients.resize(tokens.count());
+    for (double& c : surface.solver.coefficients) {
+      c = tokens.number();
+    }
+    surfaces[id] = std::move(surface);
+  }
+  if (tokens.broken() or not tokens.word().empty()) {
+    return false;
+  }
+
+  _collections      = state.collection + 1;
+  _retries          = state.retries;
+  _lastTime         = state.lastTime;
+  _positions        = std::move(state.positions);
+  _velocities       = std::move(state.velocities);
+  _groups           = std::move(state.groups);
+  _previousSurfaces = std::move(surfaces);
+  RegionBuffer& buffer = RegionBuffer::getInstance();
+  buffer.setState(state.buffer);
+  if (std::isfinite(state.nextHalfWidth)) {
+    buffer.setBox(buffer.centre(), state.nextHalfWidth);
+  }
+  // The collection of the checkpoint is over: no retry of it
+  buffer.requestRetry(false);
+  return true;
+}
 
 
 double exagrype::horizons::HorizonTracker::wait() {
@@ -196,7 +467,8 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
   buffer.applyPendingHalfWidth();
   buffer.synchronise();
 
-  const int index = _collections++;
+  const int   index     = _collections++;
+  const State collected = state(t, index);
 
   // What a blocking search tells the code after it, see retry
   struct Outcome {
@@ -235,10 +507,10 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
       motion,
       minMargin
     );
+    State record = collected;
     if (configuration.autoSize) {
-      RegionBuffer::getInstance().requestHalfWidth(
-        std::min(wanted, configuration.maxHalfWidth)
-      );
+      record.nextHalfWidth = std::min(wanted, configuration.maxHalfWidth);
+      RegionBuffer::getInstance().requestHalfWidth(record.nextHalfWidth);
     }
     outcome->needsMoreData   = needsMoreData(result, margin, minMargin);
     outcome->found           = horizon.found;
@@ -261,6 +533,7 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
       .seconds        = result.seconds,
       .message        = result.message};
     writeHorizons(index, configuration.outputFilePrefix, {row});
+    writeState(configuration.outputFilePrefix, record);
 
     logInfo(
       "collectOneBlackHole(...)",
@@ -353,8 +626,13 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
     return;
   }
 
-  const bool firstCollection = _positions.empty();
+  // Also after a restart with other black holes than the state
+  const bool firstCollection = _positions.size()
+                               != configuration.blackHoles.size();
   if (firstCollection) {
+    _positions.clear();
+    _velocities.clear();
+    _groups.clear();
     for (const std::array<double, 4>& blackHole : configuration.blackHoles) {
       _positions.push_back({blackHole[0], blackHole[1], blackHole[2]});
       _velocities.push_back({0.0, 0.0, 0.0});
@@ -435,8 +713,9 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
   buffer.applyPendingHalfWidth();
   buffer.synchronise();
 
-  const int         index   = _collections++;
-  const std::size_t patches = gathered->patches.size();
+  const int         index     = _collections++;
+  const State       collected = state(t, index);
+  const std::size_t patches   = gathered->patches.size();
 
   auto search =
     [=,
@@ -455,6 +734,7 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
       const double minMargin = configuration.minMarginInVolumes * volume;
       const double motion    = maxSpeed * configuration.interval;
 
+      State record = collected;
       if (configuration.autoSize) {
         const double wanted = requestedHalfWidth(
           result.horizons,
@@ -465,9 +745,8 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
           motion,
           minMargin
         );
-        RegionBuffer::getInstance().requestHalfWidth(
-          std::min(wanted, configuration.maxHalfWidth)
-        );
+        record.nextHalfWidth = std::min(wanted, configuration.maxHalfWidth);
+        RegionBuffer::getInstance().requestHalfWidth(record.nextHalfWidth);
       }
 
       std::vector<Row> rows;
@@ -518,6 +797,7 @@ void exagrype::horizons::HorizonTracker::collectSeveralBlackHoles(
         );
       }
       writeHorizons(index, configuration.outputFilePrefix, rows);
+      writeState(configuration.outputFilePrefix, record);
       logInfo(
         "collectSeveralBlackHoles(...)",
         "t="
