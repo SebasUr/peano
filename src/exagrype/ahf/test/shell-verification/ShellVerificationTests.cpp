@@ -169,7 +169,8 @@ void TestConstantGeometryHorizon() {
   options.lMax = 0;
   options.attempts = {{{0.0, 0.0, 0.0}, 1.3}};
   options.interpolation = {.method = CartesianToSurfaceMethod::UnweightedPolynomial,
-                           .numberOfNeighbours = 64, .polynomialDegree = 1};
+                           .numberOfNeighbours = 64, .polynomialDegree = 1,
+                           .route = SurfaceInterpolationRoute::Direct};
   const auto direct = FindApparentHorizon(grid, options);
   options.interpolation.route = SurfaceInterpolationRoute::Shell;
   options.interpolation.shell = {.radialPointCount = 5,
@@ -192,7 +193,8 @@ void TestHorizonRadialRefinement() {
   options.lMax = 0;
   options.attempts = {{{0.0, 0.0, 0.0}, 0.65}};
   options.interpolation = {.method = CartesianToSurfaceMethod::RadiusWeightedPolynomial,
-                           .polynomialDegree = 3, .supportRadius = 0.3};
+                           .polynomialDegree = 3, .supportRadius = 0.3,
+                           .route = SurfaceInterpolationRoute::Direct};
   options.solver.tolerance = 1.0e-10;
   const auto direct = FindApparentHorizon(grid, options);
   assert(direct.converged && direct.horizon);

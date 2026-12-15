@@ -71,18 +71,24 @@ single Cartesian stencil diagnostic; its `interpolationDiagnosticsAvailable`
 flag is false. Cubic Lagrange interpolation is continuous at stencil changes,
 but does not guarantee a continuous radial derivative there.
 
-The apparent horizon finder uses the direct route by default. To select the shell route
-through the C++ search API, set `options.interpolation.route` to
-`SurfaceInterpolationRoute::Shell`; configure `options.interpolation.shell` as
-needed. For example, the postprocessor accepts:
+The apparent horizon finder uses the shell route by default. Configure
+`options.interpolation.shell` as needed. To select direct interpolation through
+the C++ search API, set `options.interpolation.route` to
+`SurfaceInterpolationRoute::Direct`. For example, the postprocessor accepts:
 
 ```bash
 ./build/ahf-postprocess --input snapshot.vtu --radius 1.0 \
-  --interpolation-route shell --shell-radial-points 17 --shell-margin 0.4
+  --shell-radial-points 17 --shell-margin 0.4
 ```
+
+Use `--interpolation-route direct` to select the direct route instead.
 
 Optional `--shell-inner-radius` and `--shell-outer-radius` set the initial
 bounds. Each search attempt constructs its own shell from the initial surface.
+Every shell sample must be supported by the Cartesian grid, including samples
+in the margin. A search can therefore fail during shell construction even when
+the initial surface itself is covered; adjust the bounds or margin, or select
+the direct route when appropriate.
 Before a finite-difference Jacobian, all perturbed surfaces are checked together
 and the shell is expanded if needed. It remains unchanged throughout that
 Jacobian. If a line-search trial needs an expansion, the current residual and

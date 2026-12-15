@@ -237,7 +237,7 @@ struct CartesianToSurfaceOptions {
   double domainRelativeTolerance = 0.05;
   ProcedureTiming* timing = nullptr; ///< Optional caller-owned timing accumulator.
   /** Shell is kept stable for each Jacobian and may grow between evaluations. */
-  SurfaceInterpolationRoute route = SurfaceInterpolationRoute::Direct;
+  SurfaceInterpolationRoute route = SurfaceInterpolationRoute::Shell;
   ShellGridOptions shell{};
 };
 

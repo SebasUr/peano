@@ -75,7 +75,7 @@ struct PostprocessOptions {
   static constexpr int PunctureLMax = 8;
   /** Interpolation support radius; without one, three times the finest cell spacing. */
   std::optional<double> supportRadius;
-  SurfaceInterpolationRoute interpolationRoute = SurfaceInterpolationRoute::Direct;
+  SurfaceInterpolationRoute interpolationRoute = SurfaceInterpolationRoute::Shell;
   ShellGridOptions shell{};
   double tolerance = 1.0e-8;
   bool help = false;

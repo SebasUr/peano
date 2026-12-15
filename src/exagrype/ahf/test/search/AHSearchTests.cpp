@@ -1,6 +1,7 @@
 #include "../require-asserts.h"
 
 #include "../../apparent-horizon-finder.h"
+#include "../../procedure-timing.h"
 #include "../brill-lindquist-grid.h"
 #include "../temporary-directory.h"
 
@@ -43,7 +44,8 @@ AHSearchOptions SearchOptions(std::vector<AHSearchAttempt> attempts) {
     .method = CartesianToSurfaceMethod::UnweightedPolynomial,
     .numberOfNeighbours = 64,
     .polynomialDegree = 1,
-    .allowOrderReduction = false
+    .allowOrderReduction = false,
+    .route = SurfaceInterpolationRoute::Direct
   };
   return options;
 }
@@ -65,6 +67,23 @@ void TestFirstAttemptStopsSearch() {
   assert(result.attempts.size() == 1);
   assert(result.horizon.has_value());
   assert(result.horizon->solver.converged);
+}
+
+void TestDefaultShellSearch() {
+  AHSearchOptions options;
+  options.attempts = {{{0.0, 0.0, 0.0}, 1.3}};
+  options.lMax = 0;
+  options.interpolation = {
+    .method = CartesianToSurfaceMethod::UnweightedPolynomial,
+    .numberOfNeighbours = 64,
+    .polynomialDegree = 1
+  };
+  assert(options.interpolation.route == SurfaceInterpolationRoute::Shell);
+  ProcedureTiming timing;
+  options.interpolation.timing = &timing;
+  const auto result = FindApparentHorizon(MakeGrid(), options);
+  assert(result.converged && result.horizon && result.horizon->surfaceAvailable);
+  assert(timing.shellBuildSuccesses > 0 && timing.shellInterpolationCalls > 0);
 }
 
 void TestRetryOrderingAndArbitraryCount() {
@@ -145,7 +164,8 @@ void TestShellSearchOnBrillLindquist() {
   options.interpolation = {
     .method = CartesianToSurfaceMethod::RadiusWeightedPolynomial,
     .polynomialDegree = 3,
-    .supportRadius = 0.3
+    .supportRadius = 0.3,
+    .route = SurfaceInterpolationRoute::Direct
   };
   const auto direct = FindApparentHorizon(grid, options);
   assert(direct.converged && direct.horizon);
@@ -174,7 +194,8 @@ void TestConvergedSurfaceRejectedAboveExpansionBound() {
   options.interpolation = {
     .method = CartesianToSurfaceMethod::RadiusWeightedPolynomial,
     .polynomialDegree = 3,
-    .supportRadius = 0.3};
+    .supportRadius = 0.3,
+    .route = SurfaceInterpolationRoute::Direct};
   const std::array<ReferencePoint, 2> centres{
     {{0.0, 0.0, 0.0}, {0.2, 0.0, 0.0}}};
   std::array<double, 2> error{};
@@ -511,6 +532,7 @@ void TestPhysicalTargetOutput() {
 
 int main() {
   exahype2::ccz4::ahf::tests::TestFirstAttemptStopsSearch();
+  exahype2::ccz4::ahf::tests::TestDefaultShellSearch();
   exahype2::ccz4::ahf::tests::TestRetryOrderingAndArbitraryCount();
   exahype2::ccz4::ahf::tests::TestAllAttemptsFail();
   exahype2::ccz4::ahf::tests::TestShellSearchRetriesAndMultiTarget();

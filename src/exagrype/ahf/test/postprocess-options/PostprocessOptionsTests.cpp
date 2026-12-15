@@ -36,6 +36,9 @@ void TestDefaults() {
   assert(options.lMax == 4);
   assert(!options.supportRadius.has_value());
   assert(options.tolerance == 1.0e-8);
+  assert(options.interpolationRoute == SurfaceInterpolationRoute::Shell);
+  assert(MakePostprocessSearchOptions(options, 0.25).interpolation.route
+         == SurfaceInterpolationRoute::Shell);
   assert(options.punctures.empty());
   assert((options.radiiPerMass == std::vector<double>{0.35, 0.5, 0.25}));
   assert(!options.help);
@@ -187,6 +190,11 @@ void TestSearchOptions() {
 }
 
 void TestShellOptions() {
+  const auto direct = ParsePostprocessArguments({
+    "--input", "a.vtu", "--radius", "1", "--interpolation-route", "direct"});
+  assert(direct.interpolationRoute == SurfaceInterpolationRoute::Direct);
+  assert(MakePostprocessSearchOptions(direct, 0.25).interpolation.route
+         == SurfaceInterpolationRoute::Direct);
   const auto options = ParsePostprocessArguments({
     "--input", "a.vtu", "--radius", "1", "--interpolation-route", "shell",
     "--shell-radial-points", "12", "--shell-margin", "0.4",
