@@ -16,16 +16,18 @@ struct AHGuess;
  * Solve one interpolation-backed apparent-horizon PDE from a spherical
  * initial guess.
  *
- * This is the public orchestration entry point for the currently implemented
- * direct Cartesian-to-surface backend. The supplied interpolator and its
- * spatial index remain alive and are reused throughout the Newton solve.
+ * The interpolation route is selected in the interpolator's options. A shell
+ * route keeps one fixed shell during the solve; out-of-shell trials fail.
+ * When supplied, shellOutput receives that shell for result reconstruction;
+ * it is cleared for the direct route or if shell construction fails.
  */
 SpectralNewtonResult SolvePDEforAH(
   const SpectralBasis& basis,
   const CartesianPointInterpolator& interpolator,
   const ReferencePoint& referencePoint,
   double initialRadius,
-  const SpectralNewtonOptions& options = {}
+  const SpectralNewtonOptions& options = {},
+  InterpolatedShell* shellOutput = nullptr
 );
 
 /** Solve from an explicit star-shaped spectral surface (e.g. a prior result). */
@@ -34,7 +36,8 @@ SpectralNewtonResult SolvePDEforAH(
   const CartesianPointInterpolator& interpolator,
   const ReferencePoint& referencePoint,
   const std::vector<double>& initialCoefficients,
-  const SpectralNewtonOptions& options = {}
+  const SpectralNewtonOptions& options = {},
+  InterpolatedShell* shellOutput = nullptr
 );
 
 /**

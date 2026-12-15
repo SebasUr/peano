@@ -786,6 +786,21 @@ void InterpolateToSurfaceNearestNeighbour(
   );
 }
 
+void ValidateSurfaceInterpolationRoute(const CartesianToSurfaceOptions& options) {
+  if (options.route == SurfaceInterpolationRoute::Direct) return;
+  if (options.route != SurfaceInterpolationRoute::Shell) {
+    throw std::invalid_argument("surface interpolation route is not recognised");
+  }
+  const auto& shell = options.shell;
+  if (shell.radialPointCount < 4 || !std::isfinite(shell.relativeMargin)
+      || shell.relativeMargin < 0.0 || shell.relativeMargin >= 1.0
+      || (shell.innerRadius && (!std::isfinite(*shell.innerRadius) || *shell.innerRadius <= 0.0))
+      || (shell.outerRadius && (!std::isfinite(*shell.outerRadius) || *shell.outerRadius <= 0.0))
+      || (shell.innerRadius && shell.outerRadius && *shell.innerRadius >= *shell.outerRadius)) {
+    throw std::invalid_argument("invalid shell interpolation configuration");
+  }
+}
+
 CartesianPointInterpolator::CartesianPointInterpolator(
   const GridData& gridData,
   const CartesianToSurfaceOptions& options
@@ -800,6 +815,7 @@ CartesianPointInterpolator::CartesianPointInterpolator(
   }()),
   _domainMinimum(gridData.coordinates.front()),
   _domainMaximum(gridData.coordinates.front()) {
+  ValidateSurfaceInterpolationRoute(options);
   if (!gridData.isConsistent()) {
     throw std::invalid_argument(
       "CartesianPointInterpolator: GridData value count must equal cell count times fourteen");

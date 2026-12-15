@@ -32,7 +32,7 @@ and is still the default weighted-polynomial behaviour.
 
 ## Shell interpolation API
 
-The shell interpolation primitives are available independently of the horizon
+The shell interpolation primitives can also be used independently of the horizon
 solver. `InterpolateFromCartesianToShell` builds a uniform radial grid for each
 angular sample using a reusable `CartesianPointInterpolator`;
 `InterpolateFromShellToSurface` evaluates its physical fields at a trial
@@ -67,6 +67,29 @@ and shape derivatives remain for the caller to populate. A shell result has no
 single Cartesian stencil diagnostic; its `interpolationDiagnosticsAvailable`
 flag is false. Cubic Lagrange interpolation is continuous at stencil changes,
 but does not guarantee a continuous radial derivative there.
+
+The apparent horizon finder uses the direct route by default. To select the shell route
+through the C++ search API, set `options.interpolation.route` to
+`SurfaceInterpolationRoute::Shell`; configure `options.interpolation.shell` as
+needed. For example, the postprocessor accepts:
+
+```bash
+./build/ahf-postprocess --input snapshot.vtu --radius 1.0 \
+  --interpolation-route shell --shell-radial-points 17 --shell-margin 0.4
+```
+
+Optional `--shell-inner-radius` and `--shell-outer-radius` override the
+corresponding automatic bounds. Each search attempt constructs one shell from
+its initial surface and keeps it fixed throughout Newton's iterations, including
+the finite-difference Jacobian. Trials outside the shell are rejected, so a
+shell that is too narrow can prevent convergence; enlarge its bounds or margin.
+An attempt whose shell cannot be constructed reports failure and the next
+attempt may proceed. Automatic shell extension is not implemented. Final
+collocation-point diagnostics use the same shell; the finer-grid expansion
+acceptance check uses direct interpolation as an independent validation.
+Low-level callers can pass an `InterpolatedShell*` to `SolvePDEforAH` and then
+pass the returned shell to `BuildAHFinderResult` to retain the same route for
+result reconstruction.
 
 ## Local Postprocessing Build
 

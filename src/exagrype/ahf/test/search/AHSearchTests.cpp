@@ -103,6 +103,60 @@ void TestAllAttemptsFail() {
   }
 }
 
+void TestShellSearchRetriesAndMultiTarget() {
+  AHSearchOptions options = SearchOptions({
+    {{0.0, 0.0, 0.0}, 2.3}, {{0.0, 0.0, 0.0}, 1.2}});
+  options.interpolation.route = SurfaceInterpolationRoute::Shell;
+  options.interpolation.shell = {.radialPointCount = 9,
+                                  .innerRadius = 0.7, .outerRadius = 2.2};
+  const GridData grid = MakeGrid();
+  const auto search = FindApparentHorizon(grid, options);
+  assert(search.converged && search.successfulAttempt == 1);
+  assert(search.attempts.size() == 2);
+  assert(search.attempts[0].result.solver.message.find("shell construction failed")
+         != std::string::npos);
+  assert(search.horizon && search.horizon->surfaceAvailable);
+  assert(std::abs(search.horizon->meanRadius - 2.0) < 1.0e-8);
+
+  AHMultiHorizonOptions multi;
+  multi.lMax = options.lMax;
+  multi.interpolation = options.interpolation;
+  multi.targets = {{.id = "first", .attempts = {{{0.0, 0.0, 0.0}, 1.2}}},
+                   {.id = "second", .attempts = {{{0.0, 0.0, 0.0}, 1.2}}}};
+  const auto multiple = FindApparentHorizons(grid, multi);
+  assert(multiple.allTargetsFound && multiple.targets.size() == 2);
+  for (const auto& target : multiple.targets) {
+    assert(target.horizon && target.horizon->surfaceAvailable);
+    assert(std::abs(target.horizon->meanRadius - 2.0) < 1.0e-8);
+  }
+  const SpectralBasis basis = BuildSpectralBasis(multi.lMax);
+  const CartesianPointInterpolator wrongRoute(grid, SearchOptions({}).interpolation);
+  bool rejected = false;
+  try { (void)FindApparentHorizons(basis, wrongRoute, multi); }
+  catch (const std::invalid_argument&) { rejected = true; }
+  assert(rejected);
+}
+
+void TestShellSearchOnBrillLindquist() {
+  const GridData grid = MakeBrillLindquistGrid(BrillLindquist::single(1.0), 1.0, 20);
+  AHSearchOptions options;
+  options.lMax = 0;
+  options.attempts = {{{0.0, 0.0, 0.0}, 0.65}};
+  options.interpolation = {
+    .method = CartesianToSurfaceMethod::RadiusWeightedPolynomial,
+    .polynomialDegree = 3,
+    .supportRadius = 0.3
+  };
+  const auto direct = FindApparentHorizon(grid, options);
+  assert(direct.converged && direct.horizon);
+  options.interpolation.route = SurfaceInterpolationRoute::Shell;
+  options.interpolation.shell = {.radialPointCount = 25, .relativeMargin = 0.4};
+  const auto shell = FindApparentHorizon(grid, options);
+  assert(shell.converged && shell.horizon);
+  assert(std::abs(shell.horizon->meanRadius - direct.horizon->meanRadius) < 1.0e-3);
+  assert(std::abs(shell.horizon->arealRadius - direct.horizon->arealRadius) < 1.0e-3);
+}
+
 // Newton zeroes only the projection of Theta at the collocation points. A
 // converged surface whose Theta in between exceeds maxRelativeExpansionError
 // is rejected with a reason, and the search moves on to the next attempt.
@@ -457,6 +511,8 @@ int main() {
   exahype2::ccz4::ahf::tests::TestFirstAttemptStopsSearch();
   exahype2::ccz4::ahf::tests::TestRetryOrderingAndArbitraryCount();
   exahype2::ccz4::ahf::tests::TestAllAttemptsFail();
+  exahype2::ccz4::ahf::tests::TestShellSearchRetriesAndMultiTarget();
+  exahype2::ccz4::ahf::tests::TestShellSearchOnBrillLindquist();
   exahype2::ccz4::ahf::tests::TestConvergedSurfaceRejectedAboveExpansionBound();
   exahype2::ccz4::ahf::tests::TestValidation();
   exahype2::ccz4::ahf::tests::TestSearchOutput();

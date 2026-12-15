@@ -3,6 +3,8 @@
 #include "../../initial-guess.h"
 #include "../../interpolated-surface-residual.h"
 #include "../../iteration.h"
+#include "../../ah-finder-result.h"
+#include "../../procedure-timing.h"
 
 #include <array>
 #include <cassert>
@@ -168,6 +170,58 @@ void TestInvalidLineSearchTrialDoesNotEscape() {
   assert(!result.message.empty());
 }
 
+void TestShellSolverAndFixedShellReuse() {
+  const GridData grid = MakeConstantHorizonGrid();
+  const SpectralBasis basis = BuildSpectralBasis(0);
+  const ReferencePoint origin{0.0, 0.0, 0.0};
+  const CartesianPointInterpolator direct(grid, InterpolationOptions());
+  const auto directResult = SolvePDEforAH(basis, direct, origin, 1.2);
+  assert(directResult.converged);
+
+  ProcedureTiming timing;
+  auto shellOptions = InterpolationOptions();
+  shellOptions.timing = &timing;
+  shellOptions.route = SurfaceInterpolationRoute::Shell;
+  shellOptions.shell = {.radialPointCount = 9, .innerRadius = 0.7, .outerRadius = 2.2};
+  const CartesianPointInterpolator shellInterpolator(grid, shellOptions);
+  InterpolatedShell shell;
+  const auto result = SolvePDEforAH(basis, shellInterpolator, origin, 1.2, {}, &shell);
+  assert(result.converged && result.iterations > 0);
+  assert(shell.hasRadialGrid());
+  assert(timing.interpolationCalls == 1); // Newton reused the same shell.
+  assert(std::abs(result.coefficients[0] - directResult.coefficients[0]) < 1.0e-8);
+  const auto surface = BuildInterpolatedSurface(basis, result.coefficients, shell, origin);
+  assert(surface.points.size() == basis.nPoints);
+  assert(surface.points[0].geometry.spatialMetricDerivativeAvailable);
+  assert(!surface.points[0].interpolationDiagnosticsAvailable);
+  const auto noShell = BuildAHFinderResult(basis, shellInterpolator, origin, result);
+  assert(!noShell.surfaceAvailable); // No implicit direct fallback.
+  const auto horizon = BuildAHFinderResult(basis, shellInterpolator, origin, result, &shell);
+  assert(horizon.surfaceAvailable);
+  assert(std::abs(horizon.meanRadius - 2.0) < 1.0e-8);
+  assert(timing.interpolationCalls == 2); // Independent finer-grid validation.
+
+  const auto residual = detail::MakeInterpolatedSurfaceResidual(basis, shell, origin);
+  const auto outside = residual(MakeSphericalInitialCoefficients(basis, 2.3));
+  assert(outside.size() == basis.nModes && !std::isfinite(outside[0]));
+
+  // Explicit spectral initial surfaces use the same shell-backed solver.
+  const auto initial = MakeSphericalInitialCoefficients(basis, 1.2);
+  InterpolatedShell spectralShell;
+  const auto spectralResult = SolvePDEforAH(
+    basis, shellInterpolator, origin, initial, {}, &spectralShell);
+  assert(spectralResult.converged && spectralShell.hasRadialGrid());
+
+  // A root outside the fixed shell must not trigger a direct fallback.
+  shellOptions.shell.outerRadius = 1.6;
+  const CartesianPointInterpolator narrowInterpolator(grid, shellOptions);
+  InterpolatedShell narrowShell;
+  const auto narrowResult = SolvePDEforAH(
+    basis, narrowInterpolator, origin, 1.2, {}, &narrowShell);
+  assert(narrowShell.hasRadialGrid());
+  assert(!narrowResult.converged && !narrowResult.message.empty());
+}
+
 }  // namespace
 }  // namespace exahype2::ccz4::ahf::tests::solve_pde_for_ah
 
@@ -177,5 +231,6 @@ int main() {
   TestFailureResultPropagation();
   TestExplicitSpectralInitialSurface();
   TestInvalidLineSearchTrialDoesNotEscape();
+  TestShellSolverAndFixedShellReuse();
   std::cout << "All SolvePDEforAH tests completed.\n";
 }

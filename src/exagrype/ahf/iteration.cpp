@@ -6,6 +6,7 @@
 #include <cmath>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace exahype2::ccz4::ahf {
 
@@ -14,7 +15,8 @@ SpectralNewtonResult SolvePDEforAH(
   const CartesianPointInterpolator& interpolator,
   const ReferencePoint& referencePoint,
   double initialRadius,
-  const SpectralNewtonOptions& options
+  const SpectralNewtonOptions& options,
+  InterpolatedShell* shellOutput
 ) {
   if (!std::isfinite(initialRadius) || initialRadius <= 0.0) {
     throw std::invalid_argument(
@@ -26,7 +28,7 @@ SpectralNewtonResult SolvePDEforAH(
     MakeSphericalInitialCoefficients(basis, initialRadius);
 
   return SolvePDEforAH(
-    basis, interpolator, referencePoint, initialCoefficients, options);
+    basis, interpolator, referencePoint, initialCoefficients, options, shellOutput);
 }
 
 SpectralNewtonResult SolvePDEforAH(
@@ -34,8 +36,10 @@ SpectralNewtonResult SolvePDEforAH(
   const CartesianPointInterpolator& interpolator,
   const ReferencePoint& referencePoint,
   const std::vector<double>& initialCoefficients,
-  const SpectralNewtonOptions& options
+  const SpectralNewtonOptions& options,
+  InterpolatedShell* shellOutput
 ) {
+  if (shellOutput) *shellOutput = {};
   if (initialCoefficients.size() != basis.nModes) {
     throw std::invalid_argument(
       "SolvePDEforAH: initial coefficient count must equal basis.nModes");
@@ -89,12 +93,33 @@ SpectralNewtonResult SolvePDEforAH(
       }
     }
   }
+  if (interpolator.options().route == SurfaceInterpolationRoute::Direct) {
+    const SpectralResidual residual = detail::MakeInterpolatedSurfaceResidual(
+      basis, interpolator, referencePoint);
+    return SolveSpectralNewton(basis, residual, initialCoefficients, options);
+  }
+
+  AHGuess initialGuess;
+  initialGuess.points.reserve(basis.nPoints);
+  for (std::size_t p = 0; p < basis.nPoints; ++p) {
+    initialGuess.points.push_back({field.h[p], basis.rho[p], basis.sigma[p]});
+  }
+  InterpolatedShell shell;
+  try {
+    InterpolateFromCartesianToShell(interpolator, initialGuess, referencePoint,
+                                    shell, {}, interpolator.options().shell);
+  } catch (const std::exception& error) {
+    SpectralNewtonResult rejected;
+    rejected.coefficients = initialCoefficients;
+    rejected.message = std::string("SolvePDEforAH: shell construction failed: ") + error.what();
+    return rejected;
+  }
   const SpectralResidual residual = detail::MakeInterpolatedSurfaceResidual(
-    basis, interpolator, referencePoint
-  );
-  return SolveSpectralNewton(
-    basis, residual, initialCoefficients, options
-  );
+    basis, shell, referencePoint);
+  SpectralNewtonResult result = SolveSpectralNewton(
+    basis, residual, initialCoefficients, options);
+  if (shellOutput) *shellOutput = std::move(shell);
+  return result;
 }
 
 void CheckCommonHorizonOfBBH(const AHGuess& initialAHGuess,

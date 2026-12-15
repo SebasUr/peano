@@ -24,6 +24,14 @@ InterpolatedSurface BuildInterpolatedSurface(
   const ReferencePoint& referencePoint
 );
 
+/** Build the same surface using a fixed shell with matching basis angles. */
+InterpolatedSurface BuildInterpolatedSurface(
+  const SpectralBasis& basis,
+  const std::vector<double>& coefficients,
+  const InterpolatedShell& shell,
+  const ReferencePoint& referencePoint
+);
+
 namespace detail {
 
 /**
@@ -37,6 +45,13 @@ namespace detail {
 SpectralResidual MakeInterpolatedSurfaceResidual(
   const SpectralBasis& basis,
   const CartesianPointInterpolator& interpolator,
+  const ReferencePoint& referencePoint
+);
+
+/** The shell and basis must outlive the callback and remain unchanged. */
+SpectralResidual MakeInterpolatedSurfaceResidual(
+  const SpectralBasis& basis,
+  const InterpolatedShell& shell,
   const ReferencePoint& referencePoint
 );
 

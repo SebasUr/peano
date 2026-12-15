@@ -499,15 +499,17 @@ AHFinderResult WriteAHToFile(const GridData& gridData,
   const SpectralBasis basis = BuildSpectralBasis(finderOptions.lMax);
   const CartesianPointInterpolator interpolator(
     gridData, finderOptions.interpolation);
+  InterpolatedShell shell;
   const SpectralNewtonResult solverResult = SolvePDEforAH(
     basis,
     interpolator,
     finderOptions.referencePoint,
     finderOptions.initialRadius,
-    finderOptions.solver
+    finderOptions.solver,
+    &shell
   );
   AHFinderResult result = BuildAHFinderResult(
-    basis, interpolator, finderOptions.referencePoint, solverResult);
+    basis, interpolator, finderOptions.referencePoint, solverResult, &shell);
 
   WriteAHSummary(result, outputOptions.summaryFilename);
   if (result.solver.converged && result.surfaceAvailable) {

@@ -209,6 +209,17 @@ CompactLinearFit FitCompactLinearPolynomial(
 
 struct ProcedureTiming;
 
+struct ShellGridOptions {
+  /** At least four samples are required by cubic radial interpolation. */
+  std::size_t radialPointCount = 9;
+  /** When a bound is omitted, use (1-margin)*min(h) or (1+margin)*max(h). */
+  double relativeMargin = 0.25;
+  std::optional<double> innerRadius;
+  std::optional<double> outerRadius;
+};
+
+enum class SurfaceInterpolationRoute { Direct, Shell };
+
 struct CartesianToSurfaceOptions {
   CartesianToSurfaceMethod method = CartesianToSurfaceMethod::WeightedPolynomial;
   std::size_t numberOfNeighbours = 8;
@@ -221,7 +232,13 @@ struct CartesianToSurfaceOptions {
   /** Allowed distance outside the grid AABB as a fraction of its diagonal. */
   double domainRelativeTolerance = 0.05;
   ProcedureTiming* timing = nullptr; ///< Optional caller-owned timing accumulator.
+  /** Shell is built once per solve and remains fixed during Newton iteration. */
+  SurfaceInterpolationRoute route = SurfaceInterpolationRoute::Direct;
+  ShellGridOptions shell{};
 };
+
+/** Validate route selection and, when selected, shell configuration. */
+void ValidateSurfaceInterpolationRoute(const CartesianToSurfaceOptions& options);
 
 /** Physical fields reconstructed at one arbitrary Cartesian target. */
 struct InterpolatedCartesianPoint {
@@ -255,6 +272,7 @@ public:
   /** Corner-to-corner extent of the sampled domain, for diagnostics. */
   GridCoordinate domainMinimum() const { return _domainMinimum; }
   GridCoordinate domainMaximum() const { return _domainMaximum; }
+  const CartesianToSurfaceOptions& options() const { return _options; }
 
   /** Reconstruct physical fields in exactly the order of @p targets. */
   void interpolatePoints(
@@ -309,15 +327,6 @@ void InterpolateToSurfaceNearestNeighbour(
   const ReferencePoint& referencePoint,
   InterpolatedSurface& interpolatedSurface
 );
-
-struct ShellGridOptions {
-  /** At least four samples are required by cubic radial interpolation. */
-  std::size_t radialPointCount = 9;
-  /** When a bound is omitted, use (1-margin)*min(h) or (1+margin)*max(h). */
-  double relativeMargin = 0.25;
-  std::optional<double> innerRadius;
-  std::optional<double> outerRadius;
-};
 
 /**
  * Build a uniform, angular-major shell with an existing Cartesian interpolator.

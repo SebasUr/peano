@@ -133,7 +133,8 @@ PostprocessOptions ParsePostprocessArguments(const std::vector<std::string>& arg
   const std::vector<std::string> optionsWithValue{
     "--input", "--output", "--mapping", "--centre", "--center", "--radius",
     "--puncture", "--radius-per-mass", "--lmax", "--support-radius",
-    "--tolerance"};
+    "--tolerance", "--interpolation-route", "--shell-radial-points",
+    "--shell-margin", "--shell-inner-radius", "--shell-outer-radius"};
   bool centreGiven = false;
   bool radiiPerMassGiven = false;
   bool lMaxGiven = false;
@@ -179,6 +180,18 @@ PostprocessOptions ParsePostprocessArguments(const std::vector<std::string>& arg
       lMaxGiven = true;
     } else if (argument == "--support-radius") {
       options.supportRadius = parsePositiveNumber(argument, value);
+    } else if (argument == "--interpolation-route") {
+      if (value == "direct") options.interpolationRoute = SurfaceInterpolationRoute::Direct;
+      else if (value == "shell") options.interpolationRoute = SurfaceInterpolationRoute::Shell;
+      else throw std::invalid_argument("--interpolation-route expects direct or shell");
+    } else if (argument == "--shell-radial-points") {
+      options.shell.radialPointCount = static_cast<std::size_t>(parsePositiveInteger(argument, value));
+    } else if (argument == "--shell-margin") {
+      options.shell.relativeMargin = parseNumber(argument, value);
+    } else if (argument == "--shell-inner-radius") {
+      options.shell.innerRadius = parsePositiveNumber(argument, value);
+    } else if (argument == "--shell-outer-radius") {
+      options.shell.outerRadius = parsePositiveNumber(argument, value);
     } else if (argument == "--tolerance") {
       options.tolerance = parsePositiveNumber(argument, value);
     }
@@ -187,6 +200,10 @@ PostprocessOptions ParsePostprocessArguments(const std::vector<std::string>& arg
   if (options.help) {
     return options;
   }
+  CartesianToSurfaceOptions interpolation;
+  interpolation.route = options.interpolationRoute;
+  interpolation.shell = options.shell;
+  ValidateSurfaceInterpolationRoute(interpolation);
   if (options.inputFile.empty()) {
     throw std::invalid_argument("--input is required");
   }
@@ -222,6 +239,8 @@ std::string PostprocessUsage(const std::string& executable) {
     + indent + "[--radius-per-mass <f>[,<f>...]] [options]\n"
     "Options: [--output <prefix>] [--mapping names|exagrype|legacy] [--lmax <n>]\n"
     "         [--support-radius <h>] [--tolerance <t>]\n"
+    "         [--interpolation-route direct|shell] [--shell-radial-points <n>]\n"
+    "         [--shell-margin <fraction>] [--shell-inner-radius <r>] [--shell-outer-radius <r>]\n"
     "\n"
     "Finds apparent horizons in a VTK snapshot (convert a Peano patch file with\n"
     "src/tarch/plotter/api/render.py --filter-fine-grid).\n"
@@ -251,6 +270,10 @@ std::string PostprocessUsage(const std::string& executable) {
     "                    --puncture\n"
     "  --support-radius  interpolation support; default three times the finest\n"
     "                    cell spacing\n"
+    "  --interpolation-route  direct (default) or fixed shell during each solve\n"
+    "  --shell-radial-points  uniform samples per ray; default 9, minimum 4\n"
+    "  --shell-margin    relative margin for automatic shell bounds; default 0.25\n"
+    "  --shell-inner-radius, --shell-outer-radius  optional explicit bounds\n"
     "  --tolerance       convergence threshold on the spectral residual; default 1e-8\n"
     "\n"
     "Exit status: 0 if a horizon was found (with --puncture, every puncture's own\n"
@@ -302,6 +325,8 @@ AHSearchOptions MakePostprocessSearchOptions(const PostprocessOptions& options,
     .rankToleranceMultiplier = 64.0,
     .allowOrderReduction = false
   };
+  search.interpolation.route = options.interpolationRoute;
+  search.interpolation.shell = options.shell;
   search.solver.tolerance = options.tolerance;
   return search;
 }
