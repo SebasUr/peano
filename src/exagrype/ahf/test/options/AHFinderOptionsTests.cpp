@@ -119,6 +119,9 @@ void TestShellRouteValidation() {
   options.interpolation.shell.relativeMargin = 1.0;
   assert(IsRejected(options));
   options.interpolation.shell.relativeMargin = 0.25;
+  options.interpolation.shell.maxRadialPointCount = 3;
+  assert(IsRejected(options));
+  options.interpolation.shell.maxRadialPointCount = 4096;
   options.interpolation.shell.innerRadius = 2.0;
   options.interpolation.shell.outerRadius = 1.0;
   assert(IsRejected(options));

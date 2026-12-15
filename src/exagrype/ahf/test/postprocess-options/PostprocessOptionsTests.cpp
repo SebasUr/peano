@@ -190,13 +190,16 @@ void TestShellOptions() {
   const auto options = ParsePostprocessArguments({
     "--input", "a.vtu", "--radius", "1", "--interpolation-route", "shell",
     "--shell-radial-points", "12", "--shell-margin", "0.4",
-    "--shell-inner-radius", "0.5", "--shell-outer-radius", "1.5"});
+    "--shell-inner-radius", "0.5", "--shell-outer-radius", "1.5",
+    "--shell-max-rebuilds", "3", "--shell-max-radial-points", "50"});
   const auto search = MakePostprocessSearchOptions(options, 0.25);
   assert(search.interpolation.route == SurfaceInterpolationRoute::Shell);
   assert(search.interpolation.shell.radialPointCount == 12);
   assert(search.interpolation.shell.relativeMargin == 0.4);
   assert(search.interpolation.shell.innerRadius == 0.5);
   assert(search.interpolation.shell.outerRadius == 1.5);
+  assert(search.interpolation.shell.maxRebuilds == 3);
+  assert(search.interpolation.shell.maxRadialPointCount == 50);
   ValidateAHSearchOptions(search);
   ExpectRejected({"--input", "a.vtu", "--radius", "1", "--interpolation-route", "other"},
                  "--interpolation-route expects direct or shell");
@@ -204,6 +207,10 @@ void TestShellOptions() {
                   "--shell-radial-points", "3"}, "invalid shell");
   ExpectRejected({"--input", "a.vtu", "--radius", "1", "--interpolation-route", "shell",
                   "--shell-margin", "1"}, "invalid shell");
+  ExpectRejected({"--input", "a.vtu", "--radius", "1", "--interpolation-route", "shell",
+                  "--shell-max-rebuilds", "-1"}, "non-negative integer");
+  ExpectRejected({"--input", "a.vtu", "--radius", "1", "--interpolation-route", "shell",
+                  "--shell-max-radial-points", "8"}, "invalid shell");
 }
 
 void TestPunctures() {

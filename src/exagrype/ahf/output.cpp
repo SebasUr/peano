@@ -159,6 +159,9 @@ void WriteAHSummary(const AHFinderResult& result, const std::string& filename) {
          << "surfaceAvailable = " << result.surfaceAvailable << '\n'
          << "solver.iterations = " << result.solver.iterations << '\n'
          << "solver.message = " << std::quoted(result.solver.message) << '\n'
+         << "solver.shellRebuilds = " << result.solver.shellRebuilds << '\n'
+         << "solver.shellRejectedUpdates = " << result.solver.shellRejectedUpdates << '\n'
+         << "solver.lastShellUpdateFailure = " << std::quoted(result.solver.lastShellUpdateFailure) << '\n'
          << "referencePoint = " << result.referencePoint.x << ' '
          << result.referencePoint.y << ' ' << result.referencePoint.z << '\n'
          << "lMax = " << result.lMax << '\n';
@@ -244,6 +247,9 @@ void WriteAHSearchSummary(const AHSearchResult& result,
            << attempt.result.solver.iterations << '\n'
            << prefix << "solver.message = "
            << std::quoted(attempt.result.solver.message) << '\n'
+           << prefix << "solver.shellRebuilds = " << attempt.result.solver.shellRebuilds << '\n'
+           << prefix << "solver.shellRejectedUpdates = " << attempt.result.solver.shellRejectedUpdates << '\n'
+           << prefix << "solver.lastShellUpdateFailure = " << std::quoted(attempt.result.solver.lastShellUpdateFailure) << '\n'
            << prefix << "rejection = " << std::quoted(attempt.rejection) << '\n'
            << prefix << "residualHistory.count = "
            << attempt.result.solver.residualHistory.size() << '\n';
@@ -345,6 +351,9 @@ void WriteAHMultiHorizonSummary(const AHMultiHorizonResult& result,
              << attempt.result.solver.iterations << '\n'
              << attemptPrefix << "solver.message = "
              << std::quoted(attempt.result.solver.message) << '\n'
+             << attemptPrefix << "solver.shellRebuilds = " << attempt.result.solver.shellRebuilds << '\n'
+             << attemptPrefix << "solver.shellRejectedUpdates = " << attempt.result.solver.shellRejectedUpdates << '\n'
+             << attemptPrefix << "solver.lastShellUpdateFailure = " << std::quoted(attempt.result.solver.lastShellUpdateFailure) << '\n'
              << attemptPrefix << "rejection = "
              << std::quoted(attempt.rejection) << '\n'
              << attemptPrefix << "residualHistory.count = "
@@ -647,6 +656,9 @@ void WriteAHHorizonCatalogueSummary(const AHHorizonCatalogue& result,
              << std::quoted(attempt.rejection) << '\n'
              << p << "attempts[" << j << "].iterations = "
              << attempt.result.solver.iterations << '\n'
+             << p << "attempts[" << j << "].shellRebuilds = " << attempt.result.solver.shellRebuilds << '\n'
+             << p << "attempts[" << j << "].shellRejectedUpdates = " << attempt.result.solver.shellRejectedUpdates << '\n'
+             << p << "attempts[" << j << "].lastShellUpdateFailure = " << std::quoted(attempt.result.solver.lastShellUpdateFailure) << '\n'
              << p << "attempts[" << j << "].residualHistory.count = "
              << attempt.result.solver.residualHistory.size() << '\n';
       for (std::size_t k = 0; k < attempt.result.solver.residualHistory.size(); ++k) {
@@ -694,6 +706,9 @@ void WriteAHHorizonCatalogueSummary(const AHHorizonCatalogue& result,
              << std::quoted(attempt.rejection) << '\n'
              << p << "attempts[" << j << "].iterations = "
              << attempt.result.solver.iterations << '\n'
+             << p << "attempts[" << j << "].shellRebuilds = " << attempt.result.solver.shellRebuilds << '\n'
+             << p << "attempts[" << j << "].shellRejectedUpdates = " << attempt.result.solver.shellRejectedUpdates << '\n'
+             << p << "attempts[" << j << "].lastShellUpdateFailure = " << std::quoted(attempt.result.solver.lastShellUpdateFailure) << '\n'
              << p << "attempts[" << j << "].residualHistory.count = "
              << attempt.result.solver.residualHistory.size() << '\n';
       for (std::size_t k = 0; k < attempt.result.solver.residualHistory.size(); ++k) {

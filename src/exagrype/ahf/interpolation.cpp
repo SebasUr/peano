@@ -379,6 +379,16 @@ std::size_t CartesianSpatialIndex::size() const {
   return _implementation->coordinates.size();
 }
 
+bool CartesianSpatialIndex::matchesCoordinates(const GridData& gridData) const {
+  if (size() != gridData.coordinates.size()) return false;
+  for (std::size_t i = 0; i < size(); ++i) {
+    const auto& a = _implementation->coordinates[i];
+    const auto& b = gridData.coordinates[i];
+    if (a.x != b.x || a.y != b.y || a.z != b.z) return false;
+  }
+  return true;
+}
+
 std::vector<std::size_t> CartesianSpatialIndex::findNearest(
   const GridCoordinate& target,
   std::size_t neighbourCount
@@ -793,12 +803,17 @@ void ValidateSurfaceInterpolationRoute(const CartesianToSurfaceOptions& options)
   }
   const auto& shell = options.shell;
   if (shell.radialPointCount < 4 || !std::isfinite(shell.relativeMargin)
+      || shell.maxRadialPointCount < shell.radialPointCount
       || shell.relativeMargin < 0.0 || shell.relativeMargin >= 1.0
       || (shell.innerRadius && (!std::isfinite(*shell.innerRadius) || *shell.innerRadius <= 0.0))
       || (shell.outerRadius && (!std::isfinite(*shell.outerRadius) || *shell.outerRadius <= 0.0))
       || (shell.innerRadius && shell.outerRadius && *shell.innerRadius >= *shell.outerRadius)) {
     throw std::invalid_argument("invalid shell interpolation configuration");
   }
+}
+
+bool CartesianPointInterpolator::hasCurrentGridCoordinates() const {
+  return _spatialIndex.matchesCoordinates(*_gridData);
 }
 
 CartesianPointInterpolator::CartesianPointInterpolator(

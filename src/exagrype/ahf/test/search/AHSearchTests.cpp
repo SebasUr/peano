@@ -150,9 +150,11 @@ void TestShellSearchOnBrillLindquist() {
   const auto direct = FindApparentHorizon(grid, options);
   assert(direct.converged && direct.horizon);
   options.interpolation.route = SurfaceInterpolationRoute::Shell;
-  options.interpolation.shell = {.radialPointCount = 25, .relativeMargin = 0.4};
+  options.interpolation.shell = {.radialPointCount = 9,
+                                  .innerRadius = 0.6, .outerRadius = 0.7};
   const auto shell = FindApparentHorizon(grid, options);
   assert(shell.converged && shell.horizon);
+  assert(shell.horizon->solver.shellRebuilds > 0);
   assert(std::abs(shell.horizon->meanRadius - direct.horizon->meanRadius) < 1.0e-3);
   assert(std::abs(shell.horizon->arealRadius - direct.horizon->arealRadius) < 1.0e-3);
 }

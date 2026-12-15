@@ -58,7 +58,10 @@ samples in the same order, use the same reference point, and lie within the
 shell; extrapolation is rejected. A shell is a snapshot: its owner must rebuild
 it if its grid data, reference point, angular samples, or interpolation
 configuration change. Construction and interpolation replace their output only
-on success.
+on success. Grid data must not be modified during a solve. If coordinates are
+changed between solves, construct a new `CartesianPointInterpolator` so its
+spatial index matches the grid; the shell solver detects and rejects a stale
+index. A changed value array is sampled afresh on the next solve.
 
 Metric derivatives are interpolated as Cartesian tensor components. They are
 not necessarily the exact derivatives of the independently interpolated
@@ -78,13 +81,21 @@ needed. For example, the postprocessor accepts:
   --interpolation-route shell --shell-radial-points 17 --shell-margin 0.4
 ```
 
-Optional `--shell-inner-radius` and `--shell-outer-radius` override the
-corresponding automatic bounds. Each search attempt constructs one shell from
-its initial surface and keeps it fixed throughout Newton's iterations, including
-the finite-difference Jacobian. Trials outside the shell are rejected, so a
-shell that is too narrow can prevent convergence; enlarge its bounds or margin.
-An attempt whose shell cannot be constructed reports failure and the next
-attempt may proceed. Automatic shell extension is not implemented. Final
+Optional `--shell-inner-radius` and `--shell-outer-radius` set the initial
+bounds. Each search attempt constructs its own shell from the initial surface.
+Before a finite-difference Jacobian, all perturbed surfaces are checked together
+and the shell is expanded if needed. It remains unchanged throughout that
+Jacobian. If a line-search trial needs an expansion, the current residual and
+Jacobian are recalculated on the expanded shell. Failed expansions leave the
+previous shell intact and line search tries a shorter step. Expansion preserves
+or improves the initial radial spacing; it can fail when Cartesian samples or
+stencils are unavailable, or configured limits are reached.
+`--shell-max-rebuilds` (default 32) and `--shell-max-radial-points` (default
+4096) limit work and memory; setting the former to zero keeps a fixed shell.
+`SpectralNewtonOptions::maxPreparationRestarts` also limits the number of
+data-update restarts within one Newton step (default 64).
+Results and summary files record successful rebuilds, rejected updates and the
+last update failure. Final
 collocation-point diagnostics use the same shell; the finer-grid expansion
 acceptance check uses direct interpolation as an independent validation.
 Low-level callers can pass an `InterpolatedShell*` to `SolvePDEforAH` and then

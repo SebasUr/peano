@@ -2,6 +2,7 @@
 #define APPARENT_HORIZON_FINDER_SPECTRAL_SOLVER_H_
 
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,19 @@ namespace exahype2::ccz4::ahf {
  * and analytic residuals used in tests.
  */
 using SpectralResidual = std::function<std::vector<double>(const std::vector<double>&)>;
+
+/** Result of preparing the data used by a group of residual evaluations.
+ * Changed means residuals computed before the call must be recomputed;
+ * Rejected must leave the previous data usable. Preparation is called once
+ * for all Jacobian perturbations and separately for line-search trials.
+ */
+enum class ResidualPreparationStatus { Ready, Changed, Rejected };
+struct ResidualPreparationResult {
+  ResidualPreparationStatus status = ResidualPreparationStatus::Ready;
+  std::string message;
+};
+using SpectralResidualPreparation = std::function<ResidualPreparationResult(
+  std::span<const std::vector<double>>)>;
 
 /**
  * Parameters for the damped Newton solve.
@@ -42,6 +56,8 @@ struct SpectralNewtonOptions {
    */
   double maxRelativeExpansionError = 0.3;
   ProcedureTiming* timing = nullptr; ///< Optional caller-owned timing accumulator.
+  /** Maximum data-update restarts of a single Newton step. */
+  std::size_t maxPreparationRestarts = 64;
 };
 
 /**
@@ -75,6 +91,9 @@ struct SpectralNewtonResult {
   /// Per-iteration record; empty unless
   /// SpectralNewtonOptions::recordIterationHistory.
   std::vector<SpectralNewtonIterate> iterationHistory;
+  std::size_t shellRebuilds = 0;
+  std::size_t shellRejectedUpdates = 0;
+  std::string lastShellUpdateFailure;
 };
 
 /**
@@ -94,7 +113,8 @@ struct SpectralNewtonResult {
 SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
                                          const SpectralResidual& residual,
                                          const std::vector<double>& initialCoefficients,
-                                         const SpectralNewtonOptions& options = {});
+                                         const SpectralNewtonOptions& options = {},
+                                         const SpectralResidualPreparation& prepare = {});
 
 }  // namespace exahype2::ccz4::ahf
 

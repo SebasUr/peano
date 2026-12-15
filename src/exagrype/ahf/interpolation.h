@@ -72,6 +72,7 @@ public:
     double radius
   ) const;
   std::size_t size() const;
+  bool matchesCoordinates(const GridData& gridData) const;
 
 private:
   struct Implementation;
@@ -216,6 +217,9 @@ struct ShellGridOptions {
   double relativeMargin = 0.25;
   std::optional<double> innerRadius;
   std::optional<double> outerRadius;
+  /** Caps on automatic growth during one solve; zero rebuilds keeps a fixed shell. */
+  std::size_t maxRebuilds = 32;
+  std::size_t maxRadialPointCount = 4096;
 };
 
 enum class SurfaceInterpolationRoute { Direct, Shell };
@@ -232,7 +236,7 @@ struct CartesianToSurfaceOptions {
   /** Allowed distance outside the grid AABB as a fraction of its diagonal. */
   double domainRelativeTolerance = 0.05;
   ProcedureTiming* timing = nullptr; ///< Optional caller-owned timing accumulator.
-  /** Shell is built once per solve and remains fixed during Newton iteration. */
+  /** Shell is kept stable for each Jacobian and may grow between evaluations. */
   SurfaceInterpolationRoute route = SurfaceInterpolationRoute::Direct;
   ShellGridOptions shell{};
 };
@@ -273,6 +277,8 @@ public:
   GridCoordinate domainMinimum() const { return _domainMinimum; }
   GridCoordinate domainMaximum() const { return _domainMaximum; }
   const CartesianToSurfaceOptions& options() const { return _options; }
+  /** Detect stale spatial indices after the caller changes grid coordinates. */
+  bool hasCurrentGridCoordinates() const;
 
   /** Reconstruct physical fields in exactly the order of @p targets. */
   void interpolatePoints(

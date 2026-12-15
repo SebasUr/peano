@@ -17,7 +17,11 @@ struct AHGuess;
  * initial guess.
  *
  * The interpolation route is selected in the interpolator's options. A shell
- * route keeps one fixed shell during the solve; out-of-shell trials fail.
+ * is fixed for each Jacobian; it can be expanded between evaluations, in which
+ * case the current residual and Jacobian are recomputed. If an expansion fails,
+ * line search can backtrack. Shells are local to a solve and are never reused
+ * across attempts. Grid data must remain unchanged for the duration of a solve;
+ * rebuild the interpolator if grid coordinates change between solves.
  * When supplied, shellOutput receives that shell for result reconstruction;
  * it is cleared for the direct route or if shell construction fails.
  */

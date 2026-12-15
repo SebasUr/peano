@@ -3,12 +3,116 @@
 #include "initial-guess.h"
 #include "interpolated-surface-residual.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
 
 namespace exahype2::ccz4::ahf {
+namespace {
+
+// Owned by one solve. A replacement is constructed off to the side and
+// installed only after every radial/angular sample has been reconstructed.
+class ShellPreparation {
+public:
+  ShellPreparation(const SpectralBasis& basis,
+                   const CartesianPointInterpolator& interpolator,
+                   ReferencePoint referencePoint,
+                   InterpolatedShell& shell)
+    : _basis(basis), _interpolator(interpolator), _referencePoint(referencePoint),
+      _shell(shell), _options(interpolator.options().shell) {}
+
+  ResidualPreparationResult prepare(std::span<const std::vector<double>> coefficients) {
+    double minimum = std::numeric_limits<double>::infinity();
+    double maximum = 0.0;
+    for (const auto& values : coefficients) {
+      const auto field = Synthesize(_basis, values);
+      for (double radius : field.h) {
+        if (!std::isfinite(radius) || radius <= 0.0) {
+          return reject("trial surface has a non-finite or non-positive radius");
+        }
+        minimum = std::min(minimum, radius);
+        maximum = std::max(maximum, radius);
+      }
+    }
+    if (minimum >= _shell.innerRadius && maximum <= _shell.outerRadius) {
+      return {};
+    }
+    if (_rebuilds >= _options.maxRebuilds) {
+      return reject("shell rebuild limit reached");
+    }
+
+    const double requiredInner = std::min(minimum, _shell.innerRadius);
+    const double requiredOuter = std::max(maximum, _shell.outerRadius);
+    // A little extra space avoids repeatedly rebuilding for adjacent trials.
+    const double margin = std::max(0.02, std::min(0.1, _options.relativeMargin));
+    const double paddedInner = minimum < _shell.innerRadius
+      ? minimum * (1.0 - margin) : _shell.innerRadius;
+    const double paddedOuter = maximum > _shell.outerRadius
+      ? maximum * (1.0 + margin) : _shell.outerRadius;
+
+    std::string failure;
+    if (rebuild(paddedInner, paddedOuter, minimum, maximum, failure)
+        || ((paddedInner != requiredInner || paddedOuter != requiredOuter)
+            && rebuild(requiredInner, requiredOuter, minimum, maximum, failure))) {
+      ++_rebuilds;
+      return {ResidualPreparationStatus::Changed, {}};
+    }
+    return reject("shell expansion failed: " + failure);
+  }
+
+  std::size_t rebuilds() const { return _rebuilds; }
+  std::size_t rejectedUpdates() const { return _rejectedUpdates; }
+  const std::string& lastFailure() const { return _lastFailure; }
+
+private:
+  ResidualPreparationResult reject(std::string message) {
+    ++_rejectedUpdates;
+    _lastFailure = std::move(message);
+    return {ResidualPreparationStatus::Rejected, _lastFailure};
+  }
+
+  bool rebuild(double inner, double outer, double minimum, double maximum,
+               std::string& failure) {
+    const double intervals = std::ceil((outer - inner) / _shell.radialSpacing);
+    if (!std::isfinite(intervals) || intervals < 3.0
+        || intervals > static_cast<double>(_options.maxRadialPointCount - 1)
+        || intervals >= static_cast<double>(std::numeric_limits<std::size_t>::max() / 2)) {
+      failure = "maximum radial point count exceeded";
+      return false;
+    }
+    ShellGridOptions settings = _options;
+    settings.innerRadius = inner;
+    settings.outerRadius = outer;
+    settings.radialPointCount = static_cast<std::size_t>(intervals) + 1;
+    const auto angle = _shell.angularSamples.front();
+    const AHGuess extent{.points = {{minimum, angle.rho, angle.sigma},
+                                    {maximum, angle.rho, angle.sigma}}};
+    try {
+      InterpolatedShell replacement;
+      InterpolateFromCartesianToShell(_interpolator, extent, _referencePoint,
+                                      replacement, _shell.angularSamples, settings);
+      _shell = std::move(replacement);
+      return true;
+    } catch (const std::exception& error) {
+      failure = error.what();
+      return false;
+    }
+  }
+
+  const SpectralBasis& _basis;
+  const CartesianPointInterpolator& _interpolator;
+  ReferencePoint _referencePoint;
+  InterpolatedShell& _shell;
+  ShellGridOptions _options;
+  std::size_t _rebuilds = 0;
+  std::size_t _rejectedUpdates = 0;
+  std::string _lastFailure;
+};
+
+}  // namespace
 
 SpectralNewtonResult SolvePDEforAH(
   const SpectralBasis& basis,
@@ -51,6 +155,14 @@ SpectralNewtonResult SolvePDEforAH(
         "SolvePDEforAH: synthesized initial radius at point " +
         std::to_string(p) + " must be finite and strictly positive");
     }
+  }
+
+  if (interpolator.options().route == SurfaceInterpolationRoute::Shell
+      && !interpolator.hasCurrentGridCoordinates()) {
+    SpectralNewtonResult rejected;
+    rejected.coefficients = initialCoefficients;
+    rejected.message = "SolvePDEforAH: grid coordinates changed; rebuild the Cartesian interpolator";
+    return rejected;
   }
 
   // Reject an initial surface the data cannot cover before spending a Newton
@@ -116,8 +228,13 @@ SpectralNewtonResult SolvePDEforAH(
   }
   const SpectralResidual residual = detail::MakeInterpolatedSurfaceResidual(
     basis, shell, referencePoint);
+  ShellPreparation preparation(basis, interpolator, referencePoint, shell);
   SpectralNewtonResult result = SolveSpectralNewton(
-    basis, residual, initialCoefficients, options);
+    basis, residual, initialCoefficients, options,
+    [&preparation](auto batch) { return preparation.prepare(batch); });
+  result.shellRebuilds = preparation.rebuilds();
+  result.shellRejectedUpdates = preparation.rejectedUpdates();
+  result.lastShellUpdateFailure = preparation.lastFailure();
   if (shellOutput) *shellOutput = std::move(shell);
   return result;
 }

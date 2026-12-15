@@ -71,6 +71,16 @@ int parsePositiveInteger(const std::string& option, const std::string& text) {
   return value;
 }
 
+int parseNonnegativeInteger(const std::string& option, const std::string& text) {
+  std::size_t used = 0;
+  int value = -1;
+  try { value = std::stoi(text, &used); } catch (const std::exception&) { used = 0; }
+  if (used == 0 || used != text.size() || value < 0) {
+    throw std::invalid_argument(option + " expects a non-negative integer, not '" + text + "'");
+  }
+  return value;
+}
+
 PostprocessMapping parseMapping(const std::string& text) {
   if (text == "names") {
     return PostprocessMapping::Names;
@@ -134,7 +144,8 @@ PostprocessOptions ParsePostprocessArguments(const std::vector<std::string>& arg
     "--input", "--output", "--mapping", "--centre", "--center", "--radius",
     "--puncture", "--radius-per-mass", "--lmax", "--support-radius",
     "--tolerance", "--interpolation-route", "--shell-radial-points",
-    "--shell-margin", "--shell-inner-radius", "--shell-outer-radius"};
+    "--shell-margin", "--shell-inner-radius", "--shell-outer-radius",
+    "--shell-max-rebuilds", "--shell-max-radial-points"};
   bool centreGiven = false;
   bool radiiPerMassGiven = false;
   bool lMaxGiven = false;
@@ -192,6 +203,10 @@ PostprocessOptions ParsePostprocessArguments(const std::vector<std::string>& arg
       options.shell.innerRadius = parsePositiveNumber(argument, value);
     } else if (argument == "--shell-outer-radius") {
       options.shell.outerRadius = parsePositiveNumber(argument, value);
+    } else if (argument == "--shell-max-rebuilds") {
+      options.shell.maxRebuilds = static_cast<std::size_t>(parseNonnegativeInteger(argument, value));
+    } else if (argument == "--shell-max-radial-points") {
+      options.shell.maxRadialPointCount = static_cast<std::size_t>(parsePositiveInteger(argument, value));
     } else if (argument == "--tolerance") {
       options.tolerance = parsePositiveNumber(argument, value);
     }
@@ -241,6 +256,7 @@ std::string PostprocessUsage(const std::string& executable) {
     "         [--support-radius <h>] [--tolerance <t>]\n"
     "         [--interpolation-route direct|shell] [--shell-radial-points <n>]\n"
     "         [--shell-margin <fraction>] [--shell-inner-radius <r>] [--shell-outer-radius <r>]\n"
+    "         [--shell-max-rebuilds <n>] [--shell-max-radial-points <n>]\n"
     "\n"
     "Finds apparent horizons in a VTK snapshot (convert a Peano patch file with\n"
     "src/tarch/plotter/api/render.py --filter-fine-grid).\n"
@@ -270,10 +286,12 @@ std::string PostprocessUsage(const std::string& executable) {
     "                    --puncture\n"
     "  --support-radius  interpolation support; default three times the finest\n"
     "                    cell spacing\n"
-    "  --interpolation-route  direct (default) or fixed shell during each solve\n"
+    "  --interpolation-route  direct (default) or dynamically extended shell\n"
     "  --shell-radial-points  uniform samples per ray; default 9, minimum 4\n"
     "  --shell-margin    relative margin for automatic shell bounds; default 0.25\n"
     "  --shell-inner-radius, --shell-outer-radius  optional explicit bounds\n"
+    "  --shell-max-rebuilds   limit on expansions; default 32, 0 keeps a fixed shell\n"
+    "  --shell-max-radial-points  limit on shell radial samples; default 4096\n"
     "  --tolerance       convergence threshold on the spectral residual; default 1e-8\n"
     "\n"
     "Exit status: 0 if a horizon was found (with --puncture, every puncture's own\n"

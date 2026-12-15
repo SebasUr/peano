@@ -200,7 +200,9 @@ AHMultiHorizonResult FindApparentHorizons(
           && (supplied.shell.radialPointCount != requested.shell.radialPointCount
               || supplied.shell.relativeMargin != requested.shell.relativeMargin
               || supplied.shell.innerRadius != requested.shell.innerRadius
-              || supplied.shell.outerRadius != requested.shell.outerRadius))) {
+              || supplied.shell.outerRadius != requested.shell.outerRadius
+              || supplied.shell.maxRebuilds != requested.shell.maxRebuilds
+              || supplied.shell.maxRadialPointCount != requested.shell.maxRadialPointCount))) {
     throw std::invalid_argument(
       "FindApparentHorizons: supplied interpolator route or shell settings do not match options");
   }
