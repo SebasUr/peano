@@ -185,10 +185,20 @@ void TestShellSolverAndFixedShellReuse() {
   shellOptions.shell = {.radialPointCount = 9, .innerRadius = 0.7, .outerRadius = 2.2};
   const CartesianPointInterpolator shellInterpolator(grid, shellOptions);
   InterpolatedShell shell;
-  const auto result = SolvePDEforAH(basis, shellInterpolator, origin, 1.2, {}, &shell);
+  SpectralNewtonOptions timedSolver;
+  timedSolver.timing = &timing;
+  const auto result = SolvePDEforAH(basis, shellInterpolator, origin, 1.2, timedSolver, &shell);
   assert(result.converged && result.iterations > 0);
   assert(shell.hasRadialGrid());
   assert(timing.interpolationCalls == 1); // Newton reused the same shell.
+  assert(timing.shellBuildCalls == 1 && timing.shellBuildSuccesses == 1);
+  assert(timing.residualEvaluations > 0);
+  assert(timing.shellInterpolationCalls == timing.residualEvaluations);
+  assert(timing.cartesianTargetPoints == shell.numberOfPoints());
+  assert(timing.shellInterpolationPoints == timing.shellInterpolationCalls * basis.nPoints);
+  assert(timing.solvePDESeconds >= timing.solverSeconds);
+  assert(timing.shellBuildSeconds >= timing.interpolationSeconds);
+  assert(timing.residualEvaluationSeconds >= timing.shellInterpolationSeconds);
   assert(std::abs(result.coefficients[0] - directResult.coefficients[0]) < 1.0e-8);
   const auto surface = BuildInterpolatedSurface(basis, result.coefficients, shell, origin);
   assert(surface.points.size() == basis.nPoints);
@@ -200,6 +210,7 @@ void TestShellSolverAndFixedShellReuse() {
   assert(horizon.surfaceAvailable);
   assert(std::abs(horizon.meanRadius - 2.0) < 1.0e-8);
   assert(timing.interpolationCalls == 2); // Independent finer-grid validation.
+  assert(timing.shellInterpolationCalls == timing.residualEvaluations + 1);
 
   const auto residual = detail::MakeInterpolatedSurfaceResidual(basis, shell, origin);
   const auto outside = residual(MakeSphericalInitialCoefficients(basis, 2.3));
@@ -226,10 +237,14 @@ void TestShellSolverAndFixedShellReuse() {
   shellOptions.shell.outerRadius = 1.6;
   const CartesianPointInterpolator narrowInterpolator(grid, shellOptions);
   InterpolatedShell narrowShell;
+  const std::size_t buildsBefore = timing.shellBuildCalls;
+  const std::size_t successesBefore = timing.shellBuildSuccesses;
   const auto narrowResult = SolvePDEforAH(
     basis, narrowInterpolator, origin, 1.2, {}, &narrowShell);
   assert(narrowShell.hasRadialGrid());
   assert(narrowResult.converged && narrowResult.shellRebuilds > 0);
+  assert(timing.shellBuildSuccesses - successesBefore == narrowResult.shellRebuilds + 1);
+  assert(timing.shellBuildCalls - buildsBefore >= timing.shellBuildSuccesses - successesBefore);
   assert(narrowShell.outerRadius >= 2.0);
   assert(narrowShell.radialSpacing <= (1.6 - 0.7) / 8.0 + 1.0e-14);
   assert(std::abs(narrowResult.coefficients[0] - directResult.coefficients[0]) < 1.0e-8);

@@ -896,7 +896,10 @@ void CartesianPointInterpolator::interpolatePoints(
   std::vector<InterpolatedCartesianPoint>& output
 ) const {
   detail::ScopedSeconds timer(_options.timing ? &_options.timing->interpolationSeconds : nullptr);
-  if (_options.timing) ++_options.timing->interpolationCalls;
+  if (_options.timing) {
+    ++_options.timing->interpolationCalls;
+    _options.timing->cartesianTargetPoints += targets.size();
+  }
   std::vector<InterpolatedCartesianPoint> reconstructed;
   reconstructed.reserve(targets.size());
 
@@ -1161,6 +1164,9 @@ void InterpolateFromCartesianToShell(
   std::span<const AngularSample> angularSamples,
   const ShellGridOptions& options
 ) {
+  auto* timing = interpolator.options().timing;
+  detail::ScopedSeconds timer(timing ? &timing->shellBuildSeconds : nullptr);
+  if (timing) ++timing->shellBuildCalls;
   if (ahGuess.points.empty()) {
     throw std::invalid_argument("InterpolateFromCartesianToShell: guess must not be empty");
   }
@@ -1227,6 +1233,7 @@ void InterpolateFromCartesianToShell(
     throw std::runtime_error("InterpolateFromCartesianToShell: invalid constructed shell");
   }
   interpolatedShell = std::move(shell);
+  if (timing) ++timing->shellBuildSuccesses;
 }
 
 void InterpolateFromCartesianToShell(
@@ -1246,8 +1253,14 @@ void InterpolateFromShellToSurface(
   const InterpolatedShell& shell,
   const AHGuess& ahGuess,
   const ReferencePoint& referencePoint,
-  InterpolatedSurface& interpolatedSurface
+  InterpolatedSurface& interpolatedSurface,
+  ProcedureTiming* timing
 ) {
+  detail::ScopedSeconds timer(timing ? &timing->shellInterpolationSeconds : nullptr);
+  if (timing) {
+    ++timing->shellInterpolationCalls;
+    timing->shellInterpolationPoints += ahGuess.points.size();
+  }
   if (!shell.hasRadialGrid()) {
     throw std::invalid_argument("InterpolateFromShellToSurface: invalid or missing radial grid");
   }

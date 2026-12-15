@@ -58,7 +58,8 @@ AHFinderResult BuildAHFinderResult(
 
     const InterpolatedSurface surface =
       interpolator.options().route == SurfaceInterpolationRoute::Shell
-      ? BuildInterpolatedSurface(basis, solverResult.coefficients, *shell, referencePoint)
+      ? BuildInterpolatedSurface(basis, solverResult.coefficients, *shell, referencePoint,
+                                 interpolator.options().timing)
       : BuildInterpolatedSurface(basis, solverResult.coefficients, interpolator, referencePoint);
     if (surface.numberOfPoints() != basis.nPoints) return result;
 

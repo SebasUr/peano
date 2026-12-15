@@ -29,7 +29,8 @@ InterpolatedSurface BuildInterpolatedSurface(
   const SpectralBasis& basis,
   const std::vector<double>& coefficients,
   const InterpolatedShell& shell,
-  const ReferencePoint& referencePoint
+  const ReferencePoint& referencePoint,
+  ProcedureTiming* timing = nullptr
 );
 
 namespace detail {
@@ -52,7 +53,8 @@ SpectralResidual MakeInterpolatedSurfaceResidual(
 SpectralResidual MakeInterpolatedSurfaceResidual(
   const SpectralBasis& basis,
   const InterpolatedShell& shell,
-  const ReferencePoint& referencePoint
+  const ReferencePoint& referencePoint,
+  ProcedureTiming* timing = nullptr
 );
 
 }  // namespace detail

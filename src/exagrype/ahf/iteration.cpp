@@ -2,6 +2,7 @@
 
 #include "initial-guess.h"
 #include "interpolated-surface-residual.h"
+#include "procedure-timing.h"
 
 #include <algorithm>
 #include <cmath>
@@ -143,6 +144,7 @@ SpectralNewtonResult SolvePDEforAH(
   const SpectralNewtonOptions& options,
   InterpolatedShell* shellOutput
 ) {
+  detail::ScopedSeconds solveTimer(options.timing ? &options.timing->solvePDESeconds : nullptr);
   if (shellOutput) *shellOutput = {};
   if (initialCoefficients.size() != basis.nModes) {
     throw std::invalid_argument(
@@ -227,7 +229,7 @@ SpectralNewtonResult SolvePDEforAH(
     return rejected;
   }
   const SpectralResidual residual = detail::MakeInterpolatedSurfaceResidual(
-    basis, shell, referencePoint);
+    basis, shell, referencePoint, interpolator.options().timing);
   ShellPreparation preparation(basis, interpolator, referencePoint, shell);
   SpectralNewtonResult result = SolveSpectralNewton(
     basis, residual, initialCoefficients, options,

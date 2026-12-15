@@ -368,7 +368,8 @@ void InterpolateFromCartesianToShell(const GridData& gridData,
 void InterpolateFromShellToSurface(const InterpolatedShell& interpolatedShell,
                                    const AHGuess& ahGuess,
                                    const ReferencePoint& referencePoint,
-                                   InterpolatedSurface& interpolatedSurface);
+                                   InterpolatedSurface& interpolatedSurface,
+                                   ProcedureTiming* timing = nullptr);
 
 }  // namespace exahype2::ccz4::ahf
 

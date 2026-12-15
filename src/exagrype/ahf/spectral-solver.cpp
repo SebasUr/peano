@@ -91,6 +91,12 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
 
   SpectralNewtonResult result;
   std::vector<double> a = initialCoefficients;
+  const auto evaluateResidual = [&](const std::vector<double>& coefficients) {
+    auto* timing = options.timing;
+    detail::ScopedSeconds timer(timing ? &timing->residualEvaluationSeconds : nullptr);
+    if (timing) ++timing->residualEvaluations;
+    return residual(coefficients);
+  };
 
   // Runaway cap from the initial mean radius: a_00 = r_mean * sqrt(4 pi).  The
   // guard watches the synthesised h, since a runaway collapses a_00 while blowing
@@ -100,7 +106,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
     ? options.maxRadiusFactor * initialMeanRadius
     : std::numeric_limits<double>::infinity();
 
-  std::vector<double> R = residual(a);
+  std::vector<double> R = evaluateResidual(a);
   double residualNorm = NormInfinity(R);
   result.residualHistory.push_back(residualNorm);
 
@@ -147,7 +153,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
     // A data update invalidates R and the Jacobian. Keep the current history
     // entry aligned with the residual actually used for the next Newton step.
     const auto refreshCurrentResidual = [&]() {
-      R = residual(a);
+      R = evaluateResidual(a);
       residualNorm = NormInfinity(R);
       result.residualHistory.back() = residualNorm;
       if (options.recordIterationHistory && !result.iterationHistory.empty()) {
@@ -211,8 +217,8 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
         std::vector<double> aMinus = a;
         aPlus[q] += step;
         aMinus[q] -= step;
-        const std::vector<double> residualPlus = residual(aPlus);
-        const std::vector<double> residualMinus = residual(aMinus);
+        const std::vector<double> residualPlus = evaluateResidual(aPlus);
+        const std::vector<double> residualMinus = evaluateResidual(aMinus);
         for (std::size_t p = 0; p < n; ++p) {
           jacobian[p][q] = (residualPlus[p] - residualMinus[p]) / (2.0 * step);
         }
@@ -262,7 +268,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
             break;
           }
         }
-        residualTrial = residual(aTrial);
+        residualTrial = evaluateResidual(aTrial);
         const bool finite = AllFinite(residualTrial);
         anyTrialFinite = anyTrialFinite || finite;
         if (finite && NormTwo(residualTrial) < referenceNorm) {

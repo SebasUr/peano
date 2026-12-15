@@ -193,6 +193,7 @@ The test executables are:
 ```text
 ahf-io-tests
 ahf-interpolation-tests
+ahf-shell-benchmark
 ahf-assemble-matrix-tests
 ahf-iteration-tests
 ahf-harmonics-tests

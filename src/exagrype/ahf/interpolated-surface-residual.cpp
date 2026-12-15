@@ -168,10 +168,11 @@ InterpolatedSurface BuildInterpolatedSurface(
 
 InterpolatedSurface BuildInterpolatedSurface(
   const SpectralBasis& basis, const std::vector<double>& coefficients,
-  const InterpolatedShell& shell, const ReferencePoint& referencePoint
+  const InterpolatedShell& shell, const ReferencePoint& referencePoint,
+  ProcedureTiming* timing
 ) {
   return BuildSurface(basis, coefficients, [&](const AHGuess& guess, InterpolatedSurface& surface) {
-    InterpolateFromShellToSurface(shell, guess, referencePoint, surface);
+    InterpolateFromShellToSurface(shell, guess, referencePoint, surface, timing);
   });
 }
 
@@ -186,10 +187,10 @@ SpectralResidual detail::MakeInterpolatedSurfaceResidual(
 
 SpectralResidual detail::MakeInterpolatedSurfaceResidual(
   const SpectralBasis& basis, const InterpolatedShell& shell,
-  const ReferencePoint& referencePoint
+  const ReferencePoint& referencePoint, ProcedureTiming* timing
 ) {
-  return MakeSurfaceResidual(basis, [&basis, &shell, referencePoint](const auto& coefficients) {
-    return BuildInterpolatedSurface(basis, coefficients, shell, referencePoint);
+  return MakeSurfaceResidual(basis, [&basis, &shell, referencePoint, timing](const auto& coefficients) {
+    return BuildInterpolatedSurface(basis, coefficients, shell, referencePoint, timing);
   });
 }
 
