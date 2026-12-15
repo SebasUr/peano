@@ -114,7 +114,7 @@ namespace exagrype::horizons::tests::search {
       const SearchResult one = findHorizon(Region{}, blackHole, SearchOptions{}, previous);
       assert(one.horizons.size() == 1);
       assert(not one.horizons[0].found);
-      assert(not one.message.empty());
+      assert(one.message.rfind("bh0: ", 0) == 0);
       assert(not one.leftData);
 
       const SearchResult several = findHorizons(

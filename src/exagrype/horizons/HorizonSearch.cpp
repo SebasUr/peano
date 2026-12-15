@@ -527,7 +527,7 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizon(
       result.leftData = ranOutOfData(found);
     }
   } catch (const std::exception& error) {
-    result.message = error.what();
+    result.message = blackHole.id + ": " + error.what();
   }
   result.seconds = secondsSince(start);
   result.horizons.push_back(horizon);
