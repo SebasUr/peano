@@ -1798,7 +1798,10 @@ void testInterpolateFromShellToSurface() {
     assert(output.points.size() == 2 && output.points[0].r == 0.55);
   };
   AHGuess invalid = guess;
-  invalid.points[0].r = 0.49;
+  invalid.points[0].r = std::nextafter(shell.innerRadius, 0.0);
+  expectFailure(shell, invalid, reference);
+  invalid.points[0].r = std::nextafter(shell.outerRadius,
+                                        std::numeric_limits<double>::infinity());
   expectFailure(shell, invalid, reference);
   invalid = guess;
   invalid.points[1].rho += 0.1;

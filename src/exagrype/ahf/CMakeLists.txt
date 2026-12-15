@@ -200,6 +200,10 @@ if(ENABLE_CCZ4_AHF_TESTS)
   target_link_libraries(ahf-interpolation-tests PRIVATE ApparentHorizonFinderCore)
   add_test(NAME ahf-interpolation-tests COMMAND ahf-interpolation-tests)
 
+  add_executable(ahf-shell-verification-tests test/shell-verification/ShellVerificationTests.cpp)
+  target_link_libraries(ahf-shell-verification-tests PRIVATE ApparentHorizonFinderCore)
+  add_test(NAME ahf-shell-verification-tests COMMAND ahf-shell-verification-tests)
+
   add_executable(ahf-surface-geometry-tests test/surface-geometry/SurfaceGeometryTests.cpp)
   target_link_libraries(ahf-surface-geometry-tests PRIVATE ApparentHorizonFinderCore)
   add_test(NAME ahf-surface-geometry-tests COMMAND ahf-surface-geometry-tests)
