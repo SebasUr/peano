@@ -89,7 +89,8 @@ public:
    *
    * The global master takes the state of the last collection up to t from
    * <prefix>-state.txt: the punctures with their groups and velocities, the
-   * surfaces the next search starts from and the box. It drops the lines
+   * surfaces the next search starts from, the box and whether that
+   * collection asked for a retry. It drops the lines
    * after t from the output files, which a run beyond the checkpoint has
    * written, and the following collections append to them. The other ranks
    * take over the box. Without such a state, the tracker starts afresh as

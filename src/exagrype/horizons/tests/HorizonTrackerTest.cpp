@@ -102,6 +102,35 @@ namespace {
     HorizonTracker::getInstance().collect(t, configuration);
   }
 
+  /** One black hole of mass 0.5, with a margin no box gives: a blocking
+   * search asks for one retry with the largest box */
+  HorizonTracker::Configuration retryConfiguration(const std::string& prefix) {
+    return {
+      .blackHoles         = {{0.013, 0.007, 0.0, 0.5}},
+      .interval           = 1.0,
+      .search             = {.lMax = 2},
+      .maxHalfWidth       = 1.3,
+      .minMarginInVolumes = 100.0,
+      .retry              = true,
+      .maxRetries         = 1,
+      .outputFilePrefix   = prefix};
+  }
+
+  /** The collection at t of the black hole of retryConfiguration() */
+  void collectOne(double t, const HorizonTracker::Configuration& configuration) {
+    Region region = ::exagrype::horizons::tests::makeRegion(
+      ::exagrype::horizons::tests::brillLindquist({{{0.013, 0.007, 0.0}, 0.5}}),
+      {0.0, 0.0, 0.0},
+      1.3,
+      3,
+      10
+    );
+    for (Patch& patch : region.patches) {
+      RegionBuffer::getInstance().add(std::move(patch));
+    }
+    HorizonTracker::getInstance().collect(t, configuration);
+  }
+
   struct Output {
     std::vector<std::string> horizons;
     std::vector<std::string> state;
@@ -134,6 +163,7 @@ void exagrype::horizons::tests::HorizonTrackerTest::run() {
   testMethod(testRestartWithoutState);
   testMethod(testRestartRepeatsTheCollections);
   testMethod(testRestartRepeatsTheAsynchronousCollections);
+  testMethod(testRestartRepeatsTheRetry);
 }
 
 
@@ -189,4 +219,40 @@ void exagrype::horizons::tests::HorizonTrackerTest::checkRestart(bool async) {
     validateEqualsWithParams1(restarted.horizons[i], output.horizons[i], i);
   }
   validate(restarted.state == output.state);
+}
+
+
+void exagrype::horizons::tests::HorizonTrackerTest::
+  testRestartRepeatsTheRetry() {
+  const std::string prefix = outputFilePrefix("restart-retry");
+  const HorizonTracker::Configuration c = retryConfiguration(prefix);
+  HorizonTracker&                     tracker = HorizonTracker::getInstance();
+  RegionBuffer&                       buffer  = RegionBuffer::getInstance();
+  buffer.setBox({0.0, 0.0, 0.0}, 0.6);
+  tracker.restore(0.0, prefix);
+  // The collection at 0 asks for a retry, which comes at 0.1
+  for (const double t : {0.0, 0.1, 1.0}) {
+    collectOne(t, c);
+  }
+  const std::vector<std::string> horizons = linesOf(prefix + ".csv");
+  const std::vector<std::string> state    = linesOf(prefix + "-state.txt");
+  validate(horizons.size() == 4);
+  validate(horizons[2].rfind("0.1,1,", 0) == 0);
+  validate(not buffer.retryRequested());
+
+  // A checkpoint between the collection and its retry: the retry follows
+  // with the larger box
+  buffer.setBox({0.0, 0.0, 0.0}, 0.1);
+  tracker.restore(0.05, prefix);
+  validate(buffer.retryRequested());
+  validateNumericalEquals(buffer.halfWidth(), 1.3);
+  for (const double t : {0.1, 1.0}) {
+    collectOne(t, c);
+  }
+  const std::vector<std::string> restarted = linesOf(prefix + ".csv");
+  validate(restarted.size() == horizons.size());
+  for (std::size_t i = 0; i < horizons.size(); i++) {
+    validateEqualsWithParams1(restarted[i], horizons[i], i);
+  }
+  validate(linesOf(prefix + "-state.txt") == state);
 }

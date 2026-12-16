@@ -359,12 +359,11 @@ bool exagrype::horizons::HorizonTracker::readState(const std::string& line) {
     buffer.setBox(buffer.centre(), state.nextHalfWidth);
   }
   // What the next collection applies, and nothing a search before the
-  // restart has asked for
+  // restart has asked for. The buffer's state holds whether the collection
+  // asked for a retry.
   buffer.requestHalfWidth(
     std::isfinite(state.pendingHalfWidth) ? state.pendingHalfWidth : 0.0
   );
-  // The collection of the checkpoint is over: no retry of it
-  buffer.requestRetry(false);
   return true;
 }
 
@@ -484,6 +483,7 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
     bool   needsMoreData   = false;
     bool   found           = false;
     double wantedHalfWidth = 0.0;
+    State  record;
   };
   auto outcome = std::make_shared<Outcome>();
 
@@ -548,7 +548,12 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
       .seconds        = result.seconds,
       .message        = result.message};
     writeHorizons(index, configuration.outputFilePrefix, {row});
-    writeState(configuration.outputFilePrefix, record);
+    // A blocking search writes the state once it has decided on a retry
+    if (configuration.async) {
+      writeState(configuration.outputFilePrefix, record);
+    } else {
+      outcome->record = record;
+    }
 
     logInfo(
       "collectOneBlackHole(...)",
@@ -567,12 +572,14 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
 
   const bool mayRetry = configuration.retry and not configuration.async
                         and _retries < configuration.maxRetries;
+  bool retried = false;
   if (mayRetry and outcome->needsMoreData) {
     const double grown = std::min(
       outcome->found ? outcome->wantedHalfWidth : 1.5 * halfWidth,
       configuration.maxHalfWidth
     );
     if (grown > 1.001 * halfWidth) {
+      retried = true;
       _retries++;
       buffer.requestHalfWidth(0.0);
       buffer.setBox(position, grown);
@@ -587,6 +594,17 @@ void exagrype::horizons::HorizonTracker::collectOneBlackHole(
           << " of at most " << configuration.maxRetries << ")"
       );
     }
+  }
+  if (not configuration.async) {
+    // With a retry, the box and the retry instead of the auto size, so that
+    // a restart from a checkpoint of this time step collects again as well
+    State& record = outcome->record;
+    if (retried) {
+      record.retries       = _retries;
+      record.buffer        = buffer.state();
+      record.nextHalfWidth = NaN;
+    }
+    writeState(configuration.outputFilePrefix, record);
   }
   if (syncAfterSearch) {
     buffer.applyPendingHalfWidth();

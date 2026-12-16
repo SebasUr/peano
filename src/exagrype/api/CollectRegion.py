@@ -414,6 +414,18 @@ class CollectRegion(Solver.Plotter):
             "  );\n"
         )
 
+    def create_finish_after_restore(self):
+        """!
+        A retry keeps the collector active after its plot phase, and so it
+        does after a restart from a checkpoint between the collection and its
+        retry, see exagrype::horizons::HorizonTracker::restore()
+        """
+        return (
+            "  if (not ::exagrype::horizons::RegionBuffer::getInstance().retryRequested()) {\n"
+            f"    finish{self.name}();\n"
+            "  }\n"
+        )
+
     def construct_output(self, exahype2_project, peano_project, plot):
         assert hasattr(self._solver, "_patch"), (
             f"Solver {self._solver.name} has no attribute _patch, i.e. no "

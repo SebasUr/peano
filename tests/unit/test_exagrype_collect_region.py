@@ -206,6 +206,11 @@ def test_restart_continues_the_collections(tmp_path):
     assert _flat(definition).index(restore) < _flat(definition).index(
         "finishCollectRegion();"
     )
+    # Unless a retry of the collection before the checkpoint is pending
+    assert (
+        "if (not ::exagrype::horizons::RegionBuffer::getInstance()"
+        ".retryRequested()) { finishCollectRegion(); }" in _flat(definition)
+    )
     assert (
         solver.user_solver_includes.count(
             '#include "exagrype/horizons/HorizonTracker.h"'

@@ -38,6 +38,9 @@ private:
   void testRestartRepeatsTheCollections();
   /** The same with the search in the background */
   void testRestartRepeatsTheAsynchronousCollections();
+  /** A checkpoint between a collection and its retry: the restart collects
+   * the retry too */
+  void testRestartRepeatsTheRetry();
 
   void checkRestart(bool async);
 
