@@ -11,6 +11,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <numbers>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -64,7 +65,7 @@ namespace {
 
   /** Equal masses at separation 1.2, 40 degrees of the orbit per unit time */
   std::vector<Puncture> orbit(double t) {
-    const double angle = t * 40.0 * M_PI / 180.0;
+    const double angle = t * 40.0 * std::numbers::pi / 180.0;
     const double c = 0.6 * std::cos(angle), s = 0.6 * std::sin(angle);
     return {
       {{c + 0.013, s + 0.007, 0.0}, 0.5},

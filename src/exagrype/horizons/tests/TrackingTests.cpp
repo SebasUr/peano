@@ -12,6 +12,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <random>
 #include <string>
@@ -493,7 +494,7 @@ namespace exagrype::horizons::tests::tracking {
         }
         double worst = 0.0;
         for (int k = 1; k <= 12; k++) {
-          const std::vector<Puncture> truth = orbit(k * step * M_PI / 180.0);
+          const std::vector<Puncture> truth = orbit(k * step * std::numbers::pi / 180.0);
           const Region region = makeRegion(
             brillLindquist(truth), {0.0, 0.0, 0.0}, 1.3, 3, 10
           );
