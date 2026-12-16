@@ -564,9 +564,59 @@ namespace exagrype::horizons::tests::search {
       assert(std::abs(common->meanRadius - 0.676) < 0.01);
       assert(std::abs(common->irreducibleMass - 1.030) < 0.002);
       assert(std::abs(previous.at(id).meanCoordinateRadius - 0.676) < 0.01);
-      std::cout << "A common surface which lost area is searched outside of, "
-                   "M_irr = "
+      std::cout << "The search looks outside a common surface which lost "
+                   "area, M_irr = "
                 << common->irreducibleMass << std::endl;
+    }
+
+    /**
+     * The search outside a common surface starts from spheres of 1.5 and 2
+     * times its largest radius, but the finder stopped at the first one which
+     * converged. In wideInnerSphere() the smaller sphere converges back to
+     * the inner surface, and only the larger one finds the horizon. Without a
+     * previous surface the planned search lands on the inner surface, and
+     * with one which lost area the search from it does.
+     */
+    void testLargerSphereOutsideCommonSurface() {
+      const Region region = makeRegion(wideInnerSphere(), {0.013, 0.007, 0.0}, 0.9, 3, 8);
+      const SearchOptions options{.lMax = 2};
+      const std::vector<BlackHole> blackHoles{
+        {.id = "bh0", .position = {0.05, 0.0, 0.0}, .mass = 0.5},
+        {.id = "bh1", .position = {-0.05, 0.0, 0.0}, .mass = 0.5}};
+      const std::string id = ahf::MakeCommonHorizonId({"bh0", "bh1"});
+
+      PreviousSurfaces inner;
+      {
+        ahf::AHSearchOptions search;
+        search.lMax              = options.lMax;
+        search.interpolation     = interpolationOptions(region, options);
+        search.solver.massScale  = 1.0;
+        search.attempts.push_back({.referencePoint = {0.0, 0.0, 0.0}, .initialRadius = 0.25});
+        ahf::GridData grid;
+        ahf::ReadGridFromPeano(region, grid);
+        const ahf::AHSearchResult surface = ahf::FindApparentHorizon(grid, search);
+        assert(surface.converged and surface.horizon.has_value());
+        assert(std::abs(surface.horizon->meanCoordinateRadius - 0.253) < 0.01);
+        inner[id] = *surface.horizon;
+        inner[id].area *= 1.01;
+      }
+
+      for (PreviousSurfaces previous : {PreviousSurfaces{}, inner}) {
+        const SearchResult result = findHorizons(region, blackHoles, options, true, previous);
+        const Horizon*     common = nullptr;
+        for (const Horizon& horizon : result.horizons) {
+          if (horizon.id == id) {
+            common = &horizon;
+          }
+        }
+        assert(common != nullptr and common->found);
+        assert(std::abs(common->meanRadius - 0.610) < 0.01);
+        assert(std::abs(common->irreducibleMass - 1.016) < 0.002);
+        assert(std::abs(previous.at(id).meanCoordinateRadius - 0.610) < 0.01);
+      }
+      std::cout << "The larger sphere outside a common surface runs if the "
+                   "smaller one comes back to it"
+                << std::endl;
     }
 
     /**
@@ -958,6 +1008,7 @@ int main() {
   testInnerCommonSurfaceWithLargerArea();
   testOutermostCommonSurface();
   testCommonSurfaceWhichLostArea();
+  testLargerSphereOutsideCommonSurface();
   testRequestedHalfWidth();
   testMergeCloseGroups();
   testTrackAndGroup();

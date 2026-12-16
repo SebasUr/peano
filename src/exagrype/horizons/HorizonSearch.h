@@ -269,13 +269,14 @@ namespace exagrype {
      * The finder's first common attempt starts from the smallest sphere
      * around the punctures and may converge to an inner common surface, with
      * a larger area than the horizon. So a common surface which does not come
-     * from the previous one is searched for again from spheres of 1.5 and 2
-     * times its largest radius, up to three times, as long as that finds a
-     * valid surface further out. The apparent horizon is the outermost one.
-     * Right after the merger the common surface splits into an outer one,
-     * whose area grows, and an inner one, whose area shrinks. A surface from
-     * the previous one which lost area is the inner one, so it is searched
-     * outside of in the same way.
+     * from the previous one is searched for again from a sphere of 1.5
+     * times its largest radius, and from one of 2 times if the first does
+     * not converge further out. This repeats up to three times, as long as
+     * it finds a valid surface further out. The apparent horizon is the
+     * outermost one. Right after the merger the common surface splits into
+     * an outer one, whose area grows, and an inner one, whose area shrinks. A
+     * surface from the previous one which lost area is the inner one, so the
+     * search also looks outside it in the same way.
      */
     SearchResult findHorizons(
       const Region&                 region,

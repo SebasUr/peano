@@ -206,8 +206,23 @@ namespace {
     );
   }
 
-  /** The common horizon of blackHoles, searched for from spheres outside a
-   * common surface */
+  /** Does surface lie further out than inner? */
+  bool liesOutside(
+    const ahf::AHFinderResult& surface,
+    const ahf::AHFinderResult& inner
+  ) {
+    return surface.meanCoordinateRadius
+           > inner.meanCoordinateRadius * (1.0 + 1.0e-6);
+  }
+
+  /**
+   * The common horizon of blackHoles, searched for from spheres of 1.5 and 2
+   * times the largest radius of a common surface. The finder stops at the
+   * first sphere which converges, and the sphere of 1.5 times the radius can
+   * converge back to the surface or to one further in. So the larger sphere
+   * runs as a search of its own unless the smaller one found a surface
+   * further out. The result has the attempts of both.
+   */
   CommonSearch searchOutsideCommonHorizon(
     const ahf::GridData&                     grid,
     const std::vector<BlackHole>&            blackHoles,
@@ -215,21 +230,33 @@ namespace {
     const ahf::AHCommonHorizonSearchOptions& options,
     const ahf::AHHorizonCatalogue&           catalogue
   ) {
-    std::vector<ahf::AHSearchAttempt> attempts;
+    CommonSearch                            result;
+    std::vector<ahf::AHSearchAttemptResult> attempts;
     for (double factor : {1.5, 2.0}) {
-      attempts.push_back(
-        {.referencePoint = surface.referencePoint,
-         .initialRadius  = factor * surface.maxRadius}
+      result = searchCommonHorizon(
+        grid,
+        blackHoles,
+        {{.referencePoint = surface.referencePoint,
+          .initialRadius  = factor * surface.maxRadius}},
+        options,
+        catalogue,
+        "the search outside the common surface did not converge"
       );
+      if (result.search.converged) {
+        result.search.successfulAttempt += attempts.size();
+      }
+      attempts.insert(
+        attempts.end(),
+        result.search.attempts.begin(),
+        result.search.attempts.end()
+      );
+      result.search.attempts = attempts;
+      if (result.search.horizon.has_value()
+          and liesOutside(*result.search.horizon, surface)) {
+        break;
+      }
     }
-    return searchCommonHorizon(
-      grid,
-      blackHoles,
-      std::move(attempts),
-      options,
-      catalogue,
-      "the search outside the common surface did not converge"
-    );
+    return result;
   }
 
   /** The punctures of a black hole or horizon id, e.g. bh0 and bh1 of
@@ -684,8 +711,7 @@ exagrype::horizons::SearchResult exagrype::horizons::findHorizons(
           if (not next.search.horizon.has_value()
               or next.validation.status
                    == ahf::AHCommonHorizonValidationStatus::Rejected
-              or next.search.horizon->meanCoordinateRadius
-                   <= surface->meanCoordinateRadius * (1.0 + 1.0e-6)) {
+              or not liesOutside(*next.search.horizon, *surface)) {
             break;
           }
           horizon = makeCommonHorizon(

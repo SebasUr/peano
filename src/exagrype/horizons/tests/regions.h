@@ -150,6 +150,25 @@ namespace exagrype::horizons::tests {
     };
   }
 
+  /**
+   * As nestedSpheres(), with areal radius r + 1 + 1/(4r) + 0.8 exp(-((r -
+   * 0.3)/0.15)^2): the horizon at r = 0.608 (M_irr = 1.015), a maximal
+   * sphere at r = 0.258 (1.483) and a minimal one at r = 0.216 (1.479). The
+   * finder converges to the maximal sphere from spheres up to 1.5 times its
+   * radius and to the horizon from 2 times.
+   */
+  inline Field wideInnerSphere() {
+    return [](const Point& x) {
+      const double r  = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+      const double q  = (r - 0.3) / 0.15;
+      const double rr = r + 1.0 + 0.25 / r + 0.8 * std::exp(-q * q);
+      std::array<double, Fields> values{};
+      values[0] = values[3] = values[5] = 1.0;
+      values[Fields - 1]                = r / rr;
+      return values;
+    };
+  }
+
   /** Index of phi in the values of a patch */
   inline std::size_t phiIndex(const Patch& patch, int i, int j, int k) {
     const int n = patch.volumesPerAxis;
