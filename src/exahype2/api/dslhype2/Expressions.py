@@ -170,7 +170,6 @@ class Variable(AssignableExpression):
         return self.name
     
     def get_value(self) -> Expression:
-        print (self.name.id)
         return Variable.symbol_map[self.name]
 
     def get_type(self) -> Type:

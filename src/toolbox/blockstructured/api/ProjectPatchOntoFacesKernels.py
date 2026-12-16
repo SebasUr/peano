@@ -4,7 +4,7 @@ import os
 from collections import OrderedDict
 from exahype2.api import Solver, KernelFusion
 
-def projectPatchOntoFaces2D(patchData: "::exahype2::CellData<double, double>&", faceData: "double*") -> "void":
+def projectPatchOntoFaces2D(patchData: "double*", faceData: "double*") -> "void":
     input = DataBlock([[0, NumberOfUnknowns], [0, NV], [0, NV], [0, 1]], "patchData")
 
     # Copy x faces into halo
@@ -20,15 +20,9 @@ def projectPatchOntoFaces2D(patchData: "::exahype2::CellData<double, double>&", 
     faceTop[:, 0:NV, -H:0] = input[:, 0:NV, NV-H:NV]
 
 
-#def projectPatchWithHalo(patchData: "::exahype2::CellData<double, double>&") -> "void":
-#    N = Integer("patchData.numberOfCells")
-#    input = DataBlock([[0, NumberOfUnknowns + NumberOfAuxiliaryVariables], [-H, NV + H], [-H, NV + H], [0, N]], "patchData.QIn")
-#    output = DataBlock([[0, NumberOfUnknowns + NumberOfAuxiliaryVariables], [0, NV], [0, NV], [0, N]], "patchData.QOut")
-#    output = input[:, 0:NV, 0:NV]
-
 class ProjectPatchOntoFacesGenerator(Solver.NumericalScheme.NumericalSchemeGenerator):
     def __init__(self, solver: Solver):
-        super().__init__(solver, { KernelFusion.Off: [exahype2.api.construct_kernel_configuration_case()]})
+        super().__init__(solver, { KernelFusion.Off: [exahype2.api.construct_kernel_configuration_case(), exahype2.api.construct_kernel_configuration_case(target=exahype2.api.Target.Accelerator)]})
     def construct_output(self, exahype2_project, peano_project, time_step, add_global_tasks=True):
         self.__create_project_patch_functions(exahype2_project, peano_project)
 

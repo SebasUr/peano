@@ -20,7 +20,6 @@ class Parser:
             if "&" in string:
                 # Used for getting subsets of 1D array
                 sections = string.replace('[', ',').replace(']', ',').strip(',').split(',')
-                print (sections)
                 if len(sections) != 2:
                     raise Exception("External format is not supported")
                 if sections[0][0] != '&':

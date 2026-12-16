@@ -248,7 +248,7 @@ if args.gpu:
     if fusion_enabled:
         configurations = {
             exahype2.api.KernelFusion.On: [exahype2.api.construct_kernel_configuration_case(target=exahype2.api.Target.Accelerator, stateless=True, memory_layout=exahype2.api.MemoryLayout.AoS_AllFlattened)],
-            exahype2.api.KernelFusion.Off: [exahype2.api.construct_kernel_configuration_case(stateless=True)]
+            exahype2.api.KernelFusion.Off: [exahype2.api.construct_kernel_configuration_case(target=exahype2.api.Target.Accelerator, stateless=True, memory_layout=exahype2.api.MemoryLayout.AoS_AllFlattened)],
         }
     else:
         configurations = {

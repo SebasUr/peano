@@ -32,7 +32,7 @@ def reconstructPatchWithHalo2D(QWithHalo: "double*", oldQ: "double*", faceData: 
 
 class ReconstructPatchWithHaloGenerator(Solver.NumericalScheme.NumericalSchemeGenerator):
     def __init__(self, solver: Solver):
-        super().__init__(solver, { KernelFusion.Off: [exahype2.api.construct_kernel_configuration_case()]})
+        super().__init__(solver, { KernelFusion.Off: [exahype2.api.construct_kernel_configuration_case(), exahype2.api.construct_kernel_configuration_case(target=exahype2.api.Target.Accelerator)]})
     def construct_output(self, exahype2_project, peano_project, time_step, add_global_tasks=True):
         self.__create_reconstruct_patch_functions(exahype2_project, peano_project)
 

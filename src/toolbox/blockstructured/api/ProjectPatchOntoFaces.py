@@ -61,6 +61,7 @@ class ProjectPatchOntoFaces(ActionSet):
       
     self.solver_name = solver_name
     self.additional_includes = additional_includes
+    self.persistent_gpu_data_enabled = False
 
 
   @property
@@ -95,67 +96,104 @@ class ProjectPatchOntoFaces(ActionSet):
     logTraceIn( "touchCellLastTime(...)---ProjectPatchOntoFaces" );
 """
 
-  __Template_TouchCellLastTime_Core = """
-    //::exahype2::CellData<double, double> patchData({CELL_ACCESSOR}.value, marker.x(), marker.h(), 0.0, 0.0, nullptr);
+  __Template_TouchCellLastTime_Core_DSL_persistent_data = """
+    #if Dimensions==2
+    constexpr int faceSize = {DOFS_PER_AXIS} * {OVERLAP} * {UNKNOWNS} * 2;
+    #else
+    constexpr int faceSize = {DOFS_PER_AXIS} * {DOFS_PER_AXIS} * {OVERLAP} * {UNKNOWNS} * 2;
+    #endif
+    if (QDevicenumber == 0){{
+      // Data on device
+      double* faceDataCPU = new double[Dimensions * 2 * faceSize];
+      double* faceDataGPU = tarch::accelerator::GPUMemoryManager::getInstance().allocate<double>(Dimensions * 2 * faceSize, 0);
+      for (int i = 0; i < Dimensions * 2; i++){{
+        std::memcpy(&faceDataCPU[i * faceSize], {FACES_ACCESSOR}(i).value, sizeof(double) * faceSize);
+      }}
+
+      tarch::accelerator::GPUMemoryManager::copyData(faceDataGPU, faceDataCPU, sizeof(double) * faceSize * Dimensions * 2, 0, -1);
+      cpp::cell_data_nested_temporaries_flattened::{SOLVER_NAME}_projectPatch(0, {CELL_ACCESSOR}.value, faceData);
+      tarch::accelerator::GPUMemoryManager::copyData(faceDataCPU, faceDataGPU, sizeof(double) * faceSize * Dimensions * 2, -1, 0);
+
+      for (int i = 0; i < Dimensions * 2; i++){{
+        std::memcpy({FACES_ACCESSOR}(i).value, &faceDataCPU[i * faceSize], sizeof(double) * faceSize);
+      }}
+    }} else{{
+      // Data on host
+      double* faceData = new double[Dimensions * 2 * faceSize];
+      for (int i = 0; i < Dimensions * 2; i++){{
+        std::memcpy(&faceData[i * faceSize], {FACES_ACCESSOR}(i).value, sizeof(double) * faceSize);
+      }}
+      cpp::cell_data_nested_temporaries_flattened::{SOLVER_NAME}_projectPatch({CELL_ACCESSOR}.value, faceData);
+      for (int i = 0; i < Dimensions * 2; i++){{
+        std::memcpy({FACES_ACCESSOR}(i).value, &faceData[i * faceSize], sizeof(double) * faceSize);
+      }}
+      delete[] faceData;
+    }}
+"""
+
+  __Template_TouchCellLastTime_Core_DSL = """
     #if Dimensions==2
     constexpr int faceSize = {DOFS_PER_AXIS} * {OVERLAP} * {UNKNOWNS} * 2;
     #else
     constexpr int faceSize = {DOFS_PER_AXIS} * {DOFS_PER_AXIS} * {OVERLAP} * {UNKNOWNS} * 2;
     #endif
     double* faceData = new double[Dimensions * 2 * faceSize];
+    for (int i = 0; i < Dimensions * 2; i++){{
+      std::memcpy(&faceData[i * faceSize], {FACES_ACCESSOR}(i).value, sizeof(double) * faceSize);
+    }}
     cpp::cell_data_nested_temporaries_flattened::{SOLVER_NAME}_projectPatch({CELL_ACCESSOR}.value, faceData);
     for (int i = 0; i < Dimensions * 2; i++){{
       std::memcpy({FACES_ACCESSOR}(i).value, &faceData[i * faceSize], sizeof(double) * faceSize);
     }}
     delete[] faceData;
 """
-#  __Template_TouchCellLastTime_Core = """
-# // @todo Might want to use routine from Projection.h in toolbox.
-#    for(int d=0; d<Dimensions; d++) {{
-#      /**
-#       * d-loop over all dimensions except d. The vector k's entry d is set
-#       * to 0. We start with the left/bottom face, i.e. the one closer to the 
-#       * coordinate system's origin.
-#       */
-#      dfore(k,{DOFS_PER_AXIS},d,0) {{
-#        for (int i=0; i<{OVERLAP}; i++) {{
-#          tarch::la::Vector<Dimensions,int> patchCell   = k;
-#          tarch::la::Vector<Dimensions,int> overlapCell = k;
-#          patchCell(d)   = i;
-#          overlapCell(d) = i+{OVERLAP};
-#          
-#          int patchCellSerialised   = peano4::utils::dLinearised(patchCell,{DOFS_PER_AXIS});
-#          int overlapCellSerialised = toolbox::blockstructured::serialiseVoxelIndexInOverlap(overlapCell,{DOFS_PER_AXIS},{OVERLAP},d);
-#          for (int j=0; j<{UNKNOWNS}; j++) {{
-#            assertion7( 
-#              {ASSERTION_PREFIX}
-#              or
-#              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j]=={CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j], j,i,k,d, patchCell, overlapCell,
-#              marker.toString() 
-#            );
-#            {FACES_ACCESSOR}(d).value[overlapCellSerialised*{UNKNOWNS}+j] = 
-#              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j];
-#          }}
-#  
-#          patchCell(d)   = i+{DOFS_PER_AXIS}-{OVERLAP};
-#          overlapCell(d) = i;
-#          
-#          patchCellSerialised   = peano4::utils::dLinearised(patchCell,{DOFS_PER_AXIS});
-#          overlapCellSerialised = toolbox::blockstructured::serialiseVoxelIndexInOverlap(overlapCell,{DOFS_PER_AXIS},{OVERLAP},d);
-#          for (int j=0; j<{UNKNOWNS}; j++) {{
-#            assertion7( 
-#              {ASSERTION_PREFIX}
-#              or
-#              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j]=={CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j], j,i,k,d, patchCell, overlapCell, 
-#              marker.toString() 
-#            );
-#            {FACES_ACCESSOR}(d+Dimensions).value[overlapCellSerialised*{UNKNOWNS}+j] = 
-#              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j];
-#          }}
-#        }}
-#      }}
-#    }}
-#"""
+  __Template_TouchCellLastTime_Core = """
+ // @todo Might want to use routine from Projection.h in toolbox.
+    for(int d=0; d<Dimensions; d++) {{
+      /**
+       * d-loop over all dimensions except d. The vector k's entry d is set
+       * to 0. We start with the left/bottom face, i.e. the one closer to the 
+       * coordinate system's origin.
+       */
+      dfore(k,{DOFS_PER_AXIS},d,0) {{
+        for (int i=0; i<{OVERLAP}; i++) {{
+          tarch::la::Vector<Dimensions,int> patchCell   = k;
+          tarch::la::Vector<Dimensions,int> overlapCell = k;
+          patchCell(d)   = i;
+          overlapCell(d) = i+{OVERLAP};
+          
+          int patchCellSerialised   = peano4::utils::dLinearised(patchCell,{DOFS_PER_AXIS});
+          int overlapCellSerialised = toolbox::blockstructured::serialiseVoxelIndexInOverlap(overlapCell,{DOFS_PER_AXIS},{OVERLAP},d);
+          for (int j=0; j<{UNKNOWNS}; j++) {{
+            assertion7( 
+              {ASSERTION_PREFIX}
+              or
+              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j]=={CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j], j,i,k,d, patchCell, overlapCell,
+              marker.toString() 
+            );
+            {FACES_ACCESSOR}(d).value[overlapCellSerialised*{UNKNOWNS}+j] = 
+              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j];
+          }}
+  
+          patchCell(d)   = i+{DOFS_PER_AXIS}-{OVERLAP};
+          overlapCell(d) = i;
+          
+          patchCellSerialised   = peano4::utils::dLinearised(patchCell,{DOFS_PER_AXIS});
+          overlapCellSerialised = toolbox::blockstructured::serialiseVoxelIndexInOverlap(overlapCell,{DOFS_PER_AXIS},{OVERLAP},d);
+          for (int j=0; j<{UNKNOWNS}; j++) {{
+            assertion7( 
+              {ASSERTION_PREFIX}
+              or
+              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j]=={CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j], j,i,k,d, patchCell, overlapCell, 
+              marker.toString() 
+            );
+            {FACES_ACCESSOR}(d+Dimensions).value[overlapCellSerialised*{UNKNOWNS}+j] = 
+              {CELL_ACCESSOR}.value[patchCellSerialised*{UNKNOWNS}+j];
+          }}
+        }}
+      }}
+    }}
+"""
 
 
   __Template_TouchCellLastTime_Epilogue = """
@@ -167,7 +205,11 @@ class ProjectPatchOntoFaces(ActionSet):
     result = "\n"
     if operation_name==ActionSet.OPERATION_TOUCH_CELL_LAST_TIME:
       result  = self.__Template_TouchCellLastTime_Preamble.format(**self.d)
-      result += self.__Template_TouchCellLastTime_Core.format(**self.d)
+      if self.persistent_gpu_data_enabled:
+        result += self.__Template_TouchCellLastTime_Core_DSL_persistent_data.format(**self.d)
+      else:
+        result += self.__Template_TouchCellLastTime_Core_DSL.format(**self.d)
+        #result += self.__Template_TouchCellLastTime_Core.format(**self.d)
       result += self.__Template_TouchCellLastTime_Epilogue.format(**self.d)
       pass 
     return result
