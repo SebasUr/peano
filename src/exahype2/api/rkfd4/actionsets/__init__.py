@@ -9,6 +9,7 @@ from .ComputeTimeStepSize import ComputeTimeStepSize
 from .EvaluateRungeKuttaRightHandSide import EvaluateRungeKuttaRightHandSide
 from .EvaluateRungeKuttaRightHandSideWithDataMovement import EvaluateRungeKuttaRightHandSideWithDataMovement
 from .InitialCondition import InitialCondition
+from .InitialiseNewCells import InitialiseNewCells
 from .ProjectPatchOntoFaces import ProjectPatchOntoFaces
 from .ReduceMaxEigenvalue import ReduceMaxEigenvalue
 from .RollOverUpdatedFace import RollOverUpdatedFace
