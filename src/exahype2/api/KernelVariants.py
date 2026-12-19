@@ -38,6 +38,12 @@ class InlineFunctions:
 class MoveMemRefAllocationsToStart:
     def __str__(self):
         return "move-memref-allocations-to-start"
+    
+@dataclass(frozen=True)
+class ReuseMemRefAllocations:
+    max_allocation_size: int
+    def __str__(self):
+        return f"reuse-memref-allocations{{max-allocation-size={self.max_allocation_size}}}"
 
 # This pass is never enabled directly by the user, it exists to facilitate
 # other passes
@@ -49,10 +55,18 @@ class LowerAffineToScf:
 MLIRPass = IncludeMLIRFunctions \
          | InlineFunctions \
          | MoveMemRefAllocationsToStart \
-         | LowerAffineToScf
+         | LowerAffineToScf \
+         | ReuseMemRefAllocations
+
+class KernelFusion(Enum):
+    Off = 0
+    On = 1
 
 # A configuration specified, in order, the type of target device, whether the kernel should
 # use the stateless variant if possible, the output language, the memory layout, and a list
 # of passes that should be enabled. This final option is ignored if the output language is not
 # MLIR.
-KernelConfiguration = tuple[Target, bool, OutputLanguage, MemoryLayout, list[MLIRPass]]
+KernelConfiguration = dict[KernelFusion, tuple[Target, bool, OutputLanguage, MemoryLayout, list[MLIRPass]]]
+# This function is convenient when a configuration case is close to the defaults
+def construct_kernel_configuration_case(target: Target = Target.Serial, stateless: bool = False, output_language: OutputLanguage = OutputLanguage.CPP, memory_layout: MemoryLayout = MemoryLayout.AoS_CellDataNested_TemporariesFlattened, mlir_passes: list[MLIRPass] = []):
+    return (target, stateless, output_language, memory_layout, mlir_passes)
