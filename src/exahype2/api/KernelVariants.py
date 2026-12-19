@@ -38,6 +38,12 @@ class InlineFunctions:
 class MoveMemRefAllocationsToStart:
     def __str__(self):
         return "move-memref-allocations-to-start"
+    
+@dataclass(frozen=True)
+class ReuseMemRefAllocations:
+    max_allocation_size: int
+    def __str__(self):
+        return f"reuse-memref-allocations{{max-allocation-size={self.max_allocation_size}}}"
 
 # This pass is never enabled directly by the user, it exists to facilitate
 # other passes
@@ -49,7 +55,8 @@ class LowerAffineToScf:
 MLIRPass = IncludeMLIRFunctions \
          | InlineFunctions \
          | MoveMemRefAllocationsToStart \
-         | LowerAffineToScf
+         | LowerAffineToScf \
+         | ReuseMemRefAllocations
 
 class KernelFusion(Enum):
     Off = 0
