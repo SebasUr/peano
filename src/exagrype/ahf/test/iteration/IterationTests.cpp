@@ -62,9 +62,15 @@ void testSolvePDEforAH() {
   assert(inside.message.find("leaves the sampled domain") == std::string::npos);
   assert(inside.stop != SpectralNewtonStop::InitialGuessOutsideData);
 
-  // This surface lies inside the data, but the shell around it does not.
+  // On the shell route, this surface lies inside the data, but the shell around
+  // it does not.
+  const CartesianPointInterpolator shellInterpolator(
+    grid,
+    {.method = CartesianToSurfaceMethod::NearestNeighbour,
+     .numberOfNeighbours = 1,
+     .route = SurfaceInterpolationRoute::Shell});
   const SpectralNewtonResult noShell =
-    SolvePDEforAH(basis, interpolator, {0.0, 0.0, 0.0}, 0.98);
+    SolvePDEforAH(basis, shellInterpolator, {0.0, 0.0, 0.0}, 0.98);
   assert(!noShell.converged);
   assert(noShell.message.find("shell construction failed") != std::string::npos);
   assert(noShell.stop == SpectralNewtonStop::InitialGuessNotEvaluable);
