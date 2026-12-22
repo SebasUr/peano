@@ -192,6 +192,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
           result.coefficients = a;
           result.iterations = iteration - 1;
           result.message = "residual preparation failed before Jacobian: " + prepared.message;
+          result.stop = SpectralNewtonStop::NoEvaluableTrialSurface;
           return result;
         }
         if (prepared.status == ResidualPreparationStatus::Changed) {
@@ -199,6 +200,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
             result.coefficients = a;
             result.iterations = iteration - 1;
             result.message = "current residual became non-finite after data update";
+            result.stop = SpectralNewtonStop::NoEvaluableTrialSurface;
             return result;
           }
           if (residualNorm < effectiveTolerance) {
@@ -206,6 +208,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
             result.converged = true;
             result.iterations = iteration - 1;
             result.message = "converged";
+            result.stop = SpectralNewtonStop::Converged;
             return result;
           }
         }
@@ -258,6 +261,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
               result.coefficients = a;
               result.iterations = iteration - 1;
               result.message = "current residual became non-finite after data update";
+              result.stop = SpectralNewtonStop::NoEvaluableTrialSurface;
               return result;
             }
             if (residualNorm < effectiveTolerance) {
@@ -265,6 +269,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
               result.converged = true;
               result.iterations = iteration - 1;
               result.message = "converged";
+              result.stop = SpectralNewtonStop::Converged;
               return result;
             }
             restartJacobian = true;
@@ -285,6 +290,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
           result.coefficients = a;
           result.iterations = iteration - 1;
           result.message = "residual data changed too often while forming a Newton step";
+          result.stop = SpectralNewtonStop::DataChangedTooOften;
           return result;
         }
         continue;

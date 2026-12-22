@@ -88,17 +88,22 @@ enum class SpectralNewtonStop {
   /** SolvePDEforAH: a collocation point of the initial surface lies outside
    *  the sampled domain, so Newton did not start */
   InitialGuessOutsideData,
-  /** The residual of the initial surface is not finite */
+  /** The residual of the initial surface is not finite, or, on the shell
+   *  route, the shell around it could not be built */
   InitialGuessNotEvaluable,
   /** The linear solve of a Newton step failed */
   LinearSolveFailed,
-  /** No trial surface of the line search could be evaluated, e.g. because
-   *  the step took it, with the interpolation support, out of the data */
+  /** No surface of a Newton step could be evaluated, e.g. because the step
+   *  took it, with the interpolation support, out of the data, or because the
+   *  shell could not be extended to it */
   NoEvaluableTrialSurface,
   /** The trial surfaces could be evaluated, but none reduced the residual */
   NoDescent,
   /** h left the star-shaped range, see SpectralNewtonOptions::maxRadiusFactor */
   LeftValidRange,
+  /** Newton restarted a step more than maxPreparationRestarts times, because
+   *  the data it was computed from kept changing */
+  DataChangedTooOften,
   MaxIterations
 };
 

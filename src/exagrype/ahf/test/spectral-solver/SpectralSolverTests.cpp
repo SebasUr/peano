@@ -361,6 +361,7 @@ void testResidualPreparationRestartsJacobian() {
   const auto result = SolveSpectralNewton(basis, residual, initial,
     {.recordIterationHistory = true}, prepare);
   assert(result.converged && changedDuringLineSearch && jacobiansPrepared >= 2);
+  assert(result.stop == SpectralNewtonStop::Converged);
   assert(std::abs(result.coefficients[0] - 1.3 * initial[0]) < 1.0e-8);
   assert(std::abs(result.residualHistory.front() - 0.3 * initial[0]) < 1.0e-10);
   assert(std::abs(result.iterationHistory.front().residualNormInfinity
@@ -393,6 +394,21 @@ void testResidualPreparationBacktracksAndLimitsRestarts() {
   const auto limited = SolveSpectralNewton(basis, residual, initial, options, alwaysChangeOnTrial);
   assert(!limited.converged);
   assert(limited.message.find("changed too often") != std::string::npos);
+  assert(limited.stop == SpectralNewtonStop::DataChangedTooOften);
+
+  // Data that cannot be prepared for the Jacobian, or for any trial surface,
+  // stops the solve for the same reason as trial surfaces that are not finite.
+  for (const std::size_t rejectedBatch : {std::size_t{3}, std::size_t{2}}) {
+    const auto unprepared = SolveSpectralNewton(basis, residual, initial, {},
+      [rejectedBatch](auto batch) {
+        return batch.size() == rejectedBatch
+          ? ResidualPreparationResult{ResidualPreparationStatus::Rejected, "test rejection"}
+          : ResidualPreparationResult{};
+      });
+    assert(!unprepared.converged);
+    assert(unprepared.message.find("test rejection") != std::string::npos);
+    assert(unprepared.stop == SpectralNewtonStop::NoEvaluableTrialSurface);
+  }
 }
 
 }  // namespace exahype2::ccz4::ahf::tests::spectral_solver
