@@ -157,6 +157,9 @@ the SISC paper
     def clear_files(self):
         self.hfiles = []
         self.cppfiles = []
+        self.mlir_dict = {}
+        self.polygeist_dict = {}
+        self.cleaned_mlir_files = set()
         self.fortranfiles = []
         self.generated_hfiles = []
         self.generated_cppfiles = []
@@ -437,6 +440,48 @@ the SISC paper
             self.generated_cppfiles.remove(filename)
         if filename in self.cppfiles:
             self.cppfiles.remove(filename)
+    
+    def add_mlir_file(self, filename, pipeline, external_mlir_file = None):
+        """
+        Add a new mlir filename. It gets added to a dictionary where the associated value
+        is the pipeline that should be applied to the file.
+
+        filename: String
+           Filename of an MLIR file. They have the .mlir extension.
+        pipeline: String
+            MLIR pipeline that should be applied to the file.
+        external_mlir_file: String
+            If provided, this is the filename of a polygeist generated file, which the mlir
+            file is dependent on.
+        """
+        mlir_prefix = filename.rsplit(".", 1)[0]
+
+        if external_mlir_file is not None:
+            assert (isinstance(external_mlir_file, str))
+            cleaned_mlir_file = external_mlir_file.split(".")[0] + "_clean.mlir"
+            self.cleaned_mlir_files.add(cleaned_mlir_file)
+        else:
+            cleaned_mlir_file = None
+        
+        self.mlir_dict[mlir_prefix] = (pipeline, cleaned_mlir_file)
+
+    def add_polygeist_file(self, filename, pipeline):
+        """
+        Add a new polygeist generated mlir file. Where a standard mlir file
+        is used to generate a .ll file, with these we apply passes to generate 
+        a new mlir file for inclusion into the kernels.
+
+        filename: String
+           Filename of an MLIR file. They have the .mlir extension.
+        pipeline: String
+            MLIR pipeline that should be applied to the file.
+        """
+        self.polygeist_dict[filename.rsplit(".", 1)[0]] = pipeline
+
+    def remove_mlir_file(self, filename):
+        mlir_prefix = filename.rsplit(".", 1)[0]
+        if mlir_prefix in self.mlir_dict:
+            del self.mlir_dict[mlir_prefix]
 
     def add_Fortran_file(self, filename, generated=False):
         """
@@ -541,7 +586,19 @@ then this message can typically be ignored.
             for subdirectory in subdirectories:
                 self.d["APP_SUBDIRECTORIES"].append(subdirectory)
 
+        #self.d["MLIR_PREFIXES"] = mlir_prefixes
+        self.d["MLIR_DICT"] = self.mlir_dict
+        self.d["POLYGEIST_DICT"] = self.polygeist_dict
+        self.d["MLIR_OBJS"] = " ".join([f"{prefix}_mlir.o" for prefix in self.mlir_dict.keys()])
+        cleaned_mlir_files_construction = ""
+#        for cleaned_file in self.cleaned_mlir_files:
+#            cleaned_mlir_files_construction += f"""{cleaned_file}: {cleaned_file.replace("_clean", "")}
+#\tmlir-opt -mlir-print-op-generic $< | xdsl-opt -p 'clean-polygeist-functions' > $@
+#"""
+#        self.d["CLEAN_MLIR_FILE_CONSTRUCTION"] = cleaned_mlir_files_construction
         # Encapsulate file generation as a function
+        #for (file_name, pipeline) in self.polygeist_dict.items():
+        #    cleaned_file_name = file_name.split(".")[0] + "_clean.mlir"
         def generate_output_file(input_file_path, output_file_path):
             if write_file(overwrite, self.default_overwrite, output_file_path):
                 print("write " + output_file_path)

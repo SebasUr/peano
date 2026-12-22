@@ -5,7 +5,7 @@
 
 This is a brief sketch of the first-order second-order hybrid CCZ4 implementation in ExaGRyPE.
 
-The first-order CCZ4 solver (exagrype.api.FOCCZ4Solver) evolves 59 unknowns.
+The first-order CCZ4 solver (exagrype.api.FOCCZ4Solver) evolves 58 unknowns.
 This is the original Dumbser/Zanotti formulation introduced with ExaHyPE 2 and 
 is a "clean" first-order formulation of the CCZ4 problem. A first-order 
 formulation is not what you find in most codes in the field. Most codes start
@@ -16,8 +16,8 @@ first-order mathematical toolset can be thrown at the problem.
 
 
 In this first-order formulation, 
-34 out of the 59 unknowns are first derivatives of the other 25 (lapse, shift, conformal
-metric, phi), plus K0. So they are helper variables which now evolve in time.
+33 out of the 58 unknowns are first derivatives of the other 25 (lapse, shift, conformal
+metric, phi). So they are helper variables which now evolve in time.
 In princple however, they can always be reconstructed from the 25 dominant 
 variables. To the best of our knowledge, it is neither clear if this first-order
 formulation is faster nor if it is as stable as a second order approach. 
@@ -39,14 +39,17 @@ has to create and add to the project:
 
 | | Evolved ("real") unknowns | Auxiliary variables |
 |---|---|---|
-| exagrype.api.FOSOCCZ4Solver (FOSOSolver.ccz4) | 25 primary variables | 34 derivatives |
-| exagrype.api.FOSOReconstructionSolver (FOSOSolver.reconstruction) | 34 derivatives | 25 primary variables |
+| exagrype.api.FOSOCCZ4Solver (FOSOSolver.ccz4) | 25 primary variables | 33 derivatives |
+| exagrype.api.FOSOReconstructionSolver (FOSOSolver.reconstruction) | 33 derivatives | 25 primary variables |
 
-Both see the same 59 entries, but with swapped roles.
+Both see the same 58 entries, but with swapped roles.
 
 - The reconstruction solver runs first. A task of it invokes the reconstruction of the
-  quantities that the first-order CCZ4 solver requires (exagrype::ccz4::recomputeAuxiliaryVariablesFD4_4thOrder()).
-  It computes these derivatives from the primary variables with halo. The derivatives
+  quantities that the first-order CCZ4 solver requires (exagrype::ccz4::reconstructFirstDerivativesFD4()).
+  It computes these derivatives from the primary variables with halo. Which unknown
+  each derivative differentiates, along which axis and with which factor is defined once,
+  in exagrype.api.FOSOCCZ4Solver.FOSOCCZ4Solver.auxiliary_derivatives(), and handed to the routine
+  (src/exagrype/ccz4/adrs/0005-one-table-defines-the-auxiliary-derivatives.md). The derivatives
   are then projected onto the faces.
 - The solver finds the derivatives with a halo, reconstructs its own 25
   unknowns with a halo, and calls the very same CCZ4 kernels as
@@ -79,10 +82,10 @@ Both see the same 59 entries, but with swapped roles.
 exahype2.api.Solver
   ├── exagrype.api.CCZ4SolverBase     parameters, PDE terms (via hooks), initial
   │     │                              condition, constraint enforcement
-  │     ├── exagrype.api.FOCCZ4Solver     59 unknowns, secondary pointer is Q+25
-  │     └── exagrype.api.FOSOCCZ4Solver   25 unknowns + auxiliary variables "Derivatives" (34),
+  │     ├── exagrype.api.FOCCZ4Solver     58 unknowns, secondary pointer is Q+25
+  │     └── exagrype.api.FOSOCCZ4Solver   25 unknowns + auxiliary variables "Derivatives" (33),
   │                                        secondary pointer is "derivatives"
-  └── exagrype.api.FOSOReconstructionSolver   34 unknowns (the derivatives), no PDE terms
+  └── exagrype.api.FOSOReconstructionSolver   33 unknowns (the derivatives), no PDE terms
 
 exagrype.api.FOSOSolver                 hosts one FOSOCCZ4Solver (.ccz4) and one
                                          FOSOReconstructionSolver (.reconstruction)
@@ -96,8 +99,8 @@ lopsided advection, no constraint enforcement, no grid construction, no plotter 
 does not compute a time step size. Its C++ class forwards the time stamps and time step sizes
 of the CCZ4 solver, so the global minimum over all solvers is not spoilt.
 
-The kernels in exagrype::ccz4 always work on 59 entries, which they take as two
-pointers: one to the 25 primary entries and one to the 34 secondary entries. The
+The kernels in exagrype::ccz4 always work on 58 entries, which they take as two
+pointers: one to the 25 primary entries and one to the 33 secondary entries. The
 base class generates the PDE term implementations once. The only thing that
 differs is a tiny hook, which tells the generated code where the secondary
 entries live:
@@ -108,10 +111,17 @@ entries live:
   entries, it passes a nullptr for the secondary part of the result, and the
   kernels skip it.
 
-The same holds for the initial condition: any routine from
-exagrype.api.initialvalues fills 59 entries; the SO solver wraps it, runs it on a
-local array and splits the outcome over Q and the derivatives. Therefore, the
-initial conditions are not duplicated either.
+The initial condition of the SO solver sets the 25 evolved unknowns only, e.g. via
+exagrype.api.initialvalues.gauge_wave_evolved_variables(). Each analytical solution in
+exagrype::initialvalues comes in two variants: The one with the suffix
+EvolvedVariables fills the 25 unknowns, and the one for the first-order formulation
+calls it and adds the 33 analytical derivatives, so the formulae are not duplicated.
+The SO solver never takes derivatives from the initial condition. The setup
+reconstructs them: Behind the projection of the unknowns onto the faces, the host
+appends three tasks, which reconstruct the halos of the unknowns, apply the stencil
+of the scheme, and project the derivatives onto the faces
+(src/exagrype/ccz4/adrs/0007-the-setup-reconstructs-the-derivatives.md). The
+derivatives of the initial condition hence are the discrete ones, as in any time step.
 The constraint enforcement of the SO solver uses
 exagrype::ccz4::enforceCCZ4constraintsOfEvolvedVariables(), which is the first
 part of exagrype::ccz4::enforceCCZ4constraints() (it is called by the latter, i.e.
@@ -134,38 +144,45 @@ Both solvers build a task graph of their own (and report it), and the host
 (exagrype.api.FOSOSolver) concatenates them and reports the outcome.
 The graph of the reconstruction solver is one chain of tasks per Runge-Kutta stage
 \f$ s \f$ (one chain for FV). The chains are not connected to each other.
-The host makes the first tasks of each chain take over the dependencies of the reconstruction task of the CCZ4 solver,
-and lets the latter wait for the last task of the chain:
+The host makes the first tasks of each chain take over the dependencies of the two reconstruction tasks of the CCZ4 solver
+(unknowns and derivatives), and lets both wait for the last task of the chain. Interpolation onto the hanging faces is no task
+of its own in the CCZ4 solver, but part of its reconstruction tasks (src/exahype2/api/adrs/0001-interpolation-and-restriction-ride-along-with-face-users.md):
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Project stage s onto faces (SO)
      │
      ├──────────────────────────────────────┐
      ▼                                      ▼
-Reconstruct primary variables s      Reconstruct derivative variables s     (SOReconstruction)
-     ▼                                      ▼
-Interpolate primary variables s      Interpolate derivative variables s
+Reconstruct primary variables s      Reconstruct derivative variables s     (SOReconstruction,
+(interpolates hanging faces first)   (interpolates hanging faces first)      one chain per stage)
      └──────────────────┬───────────────────┘
                         ▼
               Reconstruct derivatives s       (exagrype::ccz4::reconstructFirstDerivativesFD4())
                         ▼
         Project derivative variables onto faces s
+        (restricts hanging faces, only if CHANGING_ON_FACES, and rolls over)
+     ┌──────────────────┴───────────────────┐
+     ▼                                      ▼
+Reconstruct stage s (SO)             Reconstruct auxiliary variables Derivatives stage s (SO)
+     └──────────────────┬───────────────────┘
                         ▼
-        Restrict derivative variables on hanging faces s   (only if CHANGING_ON_FACES)
-                        ▼
-        Roll over derivative variable faces s
-                        ▼
-Reconstruct stage s (SO)  ->  Evaluate right-hand side s (SO)  ->  Prepare stage s+1 (SO)  ->  ...
+        Evaluate right-hand side s (SO)  ->  ...  ->  Prepare stage s+1 (SO)  ->  ...
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 From the point of view of the reconstruction solver, the 25 primary variables are auxiliary variables
 and the derivatives are its unknowns. Both sit on the faces, i.e. we reconstruct the halos of both and interpolate
 both onto hanging faces. Only the derivatives are projected, restricted and rolled over, as only they change.
+Interpolation and restriction are no tasks of their own, but action sets of the tasks which read or write the face
+data (src/exahype2/api/adrs/0001-interpolation-and-restriction-ride-along-with-face-users.md): Peano creates a
+hanging face before it enters the fine cell and destroys it after it has left the cell, i.e. within one task the
+interpolation precedes the reconstruction and the restriction follows the projection.
 Restricting depends on the mode of the derivatives (@ref exahype2.api.AuxiliaryVariables.Mode), which is
 CHANGING_ON_FACES here, while general auxiliary variables default to STATIONARY_ON_FACES.
-The projection, the restriction and the roll over share the temporary update patch of the face data.
-They therefore have to end up in one mesh sweep. As the task graph compiler does not fuse tasks with
-conflicting face data, the projection declares that it writes the face data: it starts a new sweep that way.
+The projection, the restriction and the roll over share the temporary update patch of the face data, which
+lives for one mesh sweep only. They therefore are action sets of one task, as in
+src/exahype2/api/fv/adrs/0003-roll-over-is-part-of-the-projection.md, and do not rely on the task graph compiler
+to fuse them. The projection task declares that it writes the face data. As the compiler does not fuse tasks
+with conflicting face data, it starts a new sweep that way.
 
 The host realises the CCZ4 solver first, as the reconstruction solver needs its data. The CCZ4 solver
 owns the global tasks (load balancing switch, dynamic mesh refinement), see @ref page_exahype_programmers_guide_coupling.
@@ -176,18 +193,36 @@ sweeps.
 
 ## FD4 specifics
 
-The routine recomputeAuxiliaryVariablesFD4_4thOrder() uses the stencil
-\f$ [1\ -8\ 0\ 8\ -1]/(12h) \f$ and needs a halo of three. The solver evaluates
-the fluxes and non-conservative products on the faces of a cell, i.e. it needs
-the derivatives left and right of each face. The derivatives are thus required
-one layer outside of the cell, and the stencil reaches two layers further out.
-The plain FD4 scheme of ExaHyPE only has a halo of two. exagrype.api.FOSOCCZ4Solver therefore
-requires a halo of at least three: exagrype.api.FOSOReconstructionSolver rejects
-numerical schemes with a smaller halo. A halo of three is given by
-exagrype.api.FD4WithKODissipation and by exahype2.api.rkfd4.CentralDifferencesWithRungeKutta
-with lopsided advection (as used by the benchmark). The wrapper
+The routine exagrype::ccz4::reconstructFirstDerivativesFD4() uses the stencil
+\f$ [1\ -8\ 0\ 8\ -1]/(12h) \f$ on the grid cells of the cell itself, i.e. it
+needs a halo of two. The Finite Differences evaluate all terms at the grid cells,
+not on faces. The right-hand side of a grid cell needs the derivatives two grid
+cells to the left and right of it. Where these lie in the halo, they belong to the
+neighbouring cell, which has computed them as its own derivatives and projected
+them onto the shared face. The CCZ4 solver reconstructs them from there, as it
+does for the Finite Volumes below. exagrype.api.FOSOCCZ4Solver hence takes the
+halo of the scheme, exactly like the first-order solver: two for the plain
+exahype2.api.rkfd4.CentralDifferencesWithRungeKutta, three with lopsided advection
+or exagrype.api.FD4WithKODissipation. The wrapper
 exagrype::ccz4::reconstructFirstDerivativesFD4() hands the halo straight on to
 the routine.
+
+The CCZ4 solver differentiates the derivatives once more for the second
+derivatives. For the pure second derivatives (e.g. the derivative of dLapse[0] along x),
+the Finite Differences use the compact stencil \f$ [-1\ 16\ -30\ 16\ -1]/(12h^2) \f$ of
+the unknown instead of the first derivative of the first derivative, whose error is six
+times larger and which does not see the highest frequency of the grid. The scheme gets
+the table of exagrype.api.FOSOCCZ4Solver.FOSOCCZ4Solver.auxiliary_derivatives() for this
+(src/exahype2/api/rkfd4/adrs/0003-compact-second-derivatives-of-auxiliary-derivatives.md,
+src/exagrype/ccz4/adrs/0006-the-second-order-solver-uses-compact-second-derivatives.md).
+The mixed second derivatives remain first derivatives of first derivatives, so no stencil
+reads the diagonal blocks of the halo.
+
+Until 2026-11 the routine also evaluated the derivatives one layer outside of the
+cell, with the argument of the Finite Volumes below, and the solver required a halo
+of three. The wrapper discarded this layer, and the diagonal blocks of the halo
+hold garbage, so only its derivatives along the normal were correct
+(src/exagrype/ccz4/adrs/0004-the-foso-reconstruction-takes-the-halo-of-the-scheme.md).
 
 
 ## FV specifics
@@ -232,9 +267,11 @@ auxiliary variables, which are effectively placeholders for the derivatives of
 the solution. If we want to reconstruct these guys, we again need a left and right 
 neighbour, and these neighbour accesses again exceed the local patch.
 
-Therefore, employing a FOSO scheme over FV requires a halo size of at least 2, and there
-has to be an additional data exchange step. Otherwise, the reconstruction would fail. 
-For FD4, the halo has to be at least 3. 
+Therefore, employing a FOSO scheme over FV requires an additional data exchange step,
+which hands the derivatives of the neighbour over via the faces. Otherwise, the
+reconstruction would fail. The Finite Differences evaluate no terms on faces, but
+they use the same exchange for the derivatives of their halo, i.e. FD4 needs no
+halo beyond the one of its stencil (see FD4 specifics). 
 
 
 # Lab notes
@@ -245,14 +282,14 @@ For FD4, the halo has to be at least 3.
   as exahype2.api.AuxiliaryVariables without any change to ExaHyPE. The rkfd4 scheme
   already hands the solver's auxiliary variables to the kernels in the same
   array as the unknowns (unknowns first, then the auxiliary variables), which
-  is exactly the layout of the 59 CCZ4 entries. Evolving only 25 of them needs
+  is exactly the layout of the 58 CCZ4 entries. Evolving only 25 of them needs
   nothing besides the existing "copy only the unknowns back" logic.
 - **Separate graphs, concatenated by the host.** Initially, the reconstruction solver
   looked up the tasks of the CCZ4 solver by name in the one time stepping graph that the
   project shares among all solvers, and added itself as an additional dependency. That entangled the
   two solvers, and the user saw only one half-finished graph after the other. Now, each
-  solver builds a graph of its own, and exahype2.api.SolverHost concatenates them and
-  lets exagrype.api.FOSOSolver.couple() add the dependencies. The price is a flag
+  solver builds a graph of its own, and exagrype.api.FOSOSolver concatenates them and
+  lets exagrype.api.FOSOSolver._couple() add the dependencies. The price is a flag
   (add_global_tasks) that all schemes honour, so the load balancing switch and the dynamic
   mesh refinement exist once.
 - **Functor over the reconstructed halos.** exagrype.api.actionsets.ApplyReconstructionFunctor runs a

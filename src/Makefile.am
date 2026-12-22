@@ -61,6 +61,7 @@ Tarch_SOURCES = tarch/tarch.cpp \
 	tarch/accelerator/sycl/Device.cpp \
 	tarch/accelerator/sycl/GPUMemoryManager.cpp \
 	tarch/accelerator/hip/accelerator.cpp \
+	tarch/memory/MemoryManager.cpp \
 	tarch/multicore/BooleanSemaphore.cpp \
 	tarch/multicore/multicore.cpp \
 	tarch/multicore/Core.cpp \
@@ -82,6 +83,8 @@ Tarch_SOURCES = tarch/tarch.cpp \
 	tarch/multicore/omp/Core.cpp \
 	tarch/multicore/omp/RecursiveSemaphore.cpp \
 	tarch/multicore/omp/Tasks.cpp \
+	tarch/multicore/omp/TasksWithOpenMP5.cpp \
+	tarch/multicore/omp/TasksWithOpenMP6.cpp \
 	tarch/multicore/taskfusion/taskfusion.cpp \
 	tarch/multicore/taskfusion/FusableTasksQueue.cpp \
 	tarch/multicore/taskfusion/LogReadyTask.cpp \
@@ -122,6 +125,7 @@ Tarch_SOURCES = tarch/tarch.cpp \
 	tarch/plotter/griddata/unstructured/vtk/VTUTextFileWriter_VertexWriter.cpp \
 	tarch/plotter/griddata/unstructured/vtk/VTKTextFileWriter.cpp \
 	tarch/plotter/PVDTimeSeriesWriter.cpp \
+	tarch/plotter/SnapshotFileName.cpp \
 	tarch/plotter/griddata/blockstructured/PeanoTextPatchFileWriter.cpp \
 	tarch/plotter/griddata/blockstructured/PeanoTextPatchFileWriter_VertexDataWriter.cpp \
 	tarch/plotter/griddata/blockstructured/PeanoHDF5PatchFileWriter.cpp \
@@ -143,7 +147,9 @@ Tarch_SOURCES = tarch/tarch.cpp \
 	tarch/mpi/DoubleMessage.cpp \
 	tarch/mpi/IntegerMessage.cpp \
 	tarch/mpi/StringMessage.cpp \
+	tarch/memory/tests/MemoryManagerTest.cpp \
 	tarch/mpi/tests/StringTest.cpp \
+	tarch/multicore/tests/TaskTest.cpp \
 	tarch/logging/CommandLineLogger.cpp \
 	tarch/logging/ChromeTraceFileLogger.cpp \
 	tarch/logging/ITACLogger.cpp \

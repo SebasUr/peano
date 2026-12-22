@@ -7,6 +7,9 @@ import toolbox.loadbalancing.api.actionsets
 from ..InitPointWisely import InitPointWisely
 from ..Solver import Solver
 from ..AuxiliaryVariables import add_auxiliary_variables_to_setup
+from ..blockstructured.InitialiseAuxiliaryVariables import (
+    InitialiseAuxiliaryVariables,
+)
 from .actionsets import InitialCondition
 from .actionsets import ProjectPatchOntoFaces
 from .actionsets import RollOverUpdatedFace
@@ -37,7 +40,43 @@ class SetupSimulationOverRegularGrid(Solver.GridConstruction):
     solver._patch_overlap_update and solver._patch_overlap_current_time_step,
     plus the numerical scheme's patch_size.
 
+    ## Why the refinement task informs the load balancing itself
+
+    The task Refine mesh repeats until the load balancing has stagnated and
+    reports that the mesh has been stationary
+    (@ref toolbox::loadbalancing::AbstractLoadBalancing::hasMeshBeenStationary()
+    explains why it must not terminate as soon as the load balancing has not
+    split recently anymore). Only finishStep() updates both, i.e. the action
+    set toolbox.loadbalancing.api.actionsets.LoadBalancing which calls it has
+    to be part of this very task. It used to sit in a task of its own which
+    depended on the refinement. The setup then terminated only if the task
+    graph compiler happened to fuse both tasks. With load balancing, the
+    compilers sequential, producer-consumer,
+    producer-consumer-chains-sequential, assembly and assembly-concatenation
+    kept them apart and repeated the mesh sweep forever. A single tree without
+    load balancing does not show the problem.
+
+    @image html repeating-task-load-balancing-before.png
+    @image html repeating-task-load-balancing-after.png
+
+    The sources of the graphs are the .dot files next to the images in
+    src/exahype2/api/blockstructured.
+
     """
+
+    ## Tag of the task which completes the setup over the initial regular mesh
+    #
+    # The setup constructs the regular mesh and then sets the initial
+    # condition. The initial condition task carries this tag. After it, the
+    # mesh and the solution are complete, but the solution has not yet been
+    # projected onto the faces, as the projection is the very last task of the
+    # setup. Subclasses which want to modify the mesh or the solution before
+    # the time stepping starts search for the tag via
+    # peano4.api.taskgraph.Graph.find_tasks() and insert their tasks after the
+    # tagged one via peano4.api.taskgraph.Graph.insert_after(). The tasks
+    # which have followed the tagged task so far, i.e. the projection, then
+    # follow the inserted tasks (@ref exahype2.api.rkfd4.SetupSimulationWithUserCodedRefinementCriterion).
+    FinishedInitialRegularMeshSetup = "exahype2.api.rkfd4.SetupSimulationOverRegularGrid.FinishedInitialRegularMeshSetup"
 
     def __init__(self, solver: Solver, volume_size: float):
         """!
@@ -66,6 +105,28 @@ class SetupSimulationOverRegularGrid(Solver.GridConstruction):
         numerical scheme, but also plotting all follow the same pattern
         of tasks and dependencies.
 
+        The routine first builds the task graph through
+        _construct_task_graph() and then reports it through
+        _report_task_graph().
+
+        """
+        self._construct_task_graph(exahype2_project, peano_project, setup_simulation)
+        self._report_task_graph(setup_simulation)
+
+    def _construct_task_graph(
+        self,
+        exahype2_project,
+        peano_project,
+        setup_simulation,
+        switch_off_load_balancing: bool = True,
+    ):
+        """!
+
+        Add the tasks of the setup over a regular mesh to setup_simulation
+
+        The initial condition task carries the tag
+        FinishedInitialRegularMeshSetup.
+
         """
         peano4.api.Logger().log(
             "Create setup task graph for fourth-order Finite Differences with Runge-Kutta over a regular, block-structured mesh"
@@ -88,9 +149,8 @@ class SetupSimulationOverRegularGrid(Solver.GridConstruction):
             entity=peano4.api.taskgraph.Task.GridEntity.CELL,
             task_has_to_repeat=(
                 "not peano4::grid::isGridStationary( peano4::parallel::SpacetreeSet::getInstance().getGridStatistics() )"
-                " or ( ::toolbox::loadbalancing::LoadBalancingService::getInstance().hasLoadBalancing()"
-                " and ( not ::toolbox::loadbalancing::LoadBalancingService::getInstance().getLoadBalancing()->hasStagnated()"
-                " or ::toolbox::loadbalancing::LoadBalancingService::getInstance().getLoadBalancing()->hasSplitRecently() ) )"
+                " or "
+                + toolbox.loadbalancing.api.actionsets.LoadBalancing.IS_LOAD_BALANCING_BUSY
             ),
         )
         consolidate_load_balancing_task = peano4.api.taskgraph.Task(
@@ -128,26 +188,31 @@ class SetupSimulationOverRegularGrid(Solver.GridConstruction):
 """,
             )
         )
-        # Inform the load balancing after every mesh refinement sweep
+        # Inform the load balancing after every mesh refinement sweep. The
+        # action set has to be part of the refinement task: The task repeats
+        # until the load balancing has stagnated, which only finishStep()
+        # tells. In a task of its own, it runs within the repetition only if
+        # the task graph compiler happens to fuse both tasks. If it does not,
+        # the setup never terminates.
         refine_task.add_action_set(toolbox.loadbalancing.api.actionsets.LoadBalancing())
         # Once the mesh is constructed, switch the load balancing off and let
         # the mesh consolidate: we keep on running mesh sweeps until the
         # mesh is stationary and the most recent splits have been carried out.
-        consolidate_load_balancing_task.add_action_set(
-            toolbox.loadbalancing.api.actionsets.ToggleLoadBalancing(
-                enable_load_balancing=False, plug_into_prepare_traversal=True
-            )
-        )
-        consolidate_load_balancing_task.add_action_set(
-            toolbox.loadbalancing.api.actionsets.LoadBalancing()
-        )
+        # A subclass which refines the mesh further after the initial condition
+        # (switch_off_load_balancing=False) switches the load balancing off
+        # itself once it has finished (create_switch_off_load_balancing_task()).
+        consolidate_balance_task = None
+        if switch_off_load_balancing:
+            consolidate_balance_task = self.create_switch_off_load_balancing_task()
+            consolidate_balance_task.add_dependency(consolidate_load_balancing_task)
 
         initial_condition_task = peano4.api.taskgraph.Task(
             name=f"{self._solver.name} Initial condition",
             entity=peano4.api.taskgraph.Task.GridEntity.CELL,
         )
+        initial_condition_task.tags.add(self.FinishedInitialRegularMeshSetup)
         project_on_faces_task = peano4.api.taskgraph.Task(
-            name=f"{self._solver.name} Project on faces",
+            name=f"{self._solver.name} {Solver.GridConstruction.PROJECT_ON_FACES_TASK_NAME}",
             entity=peano4.api.taskgraph.Task.GridEntity.CELL,
         )
 
@@ -169,6 +234,16 @@ class SetupSimulationOverRegularGrid(Solver.GridConstruction):
                 + self._solver.user_solver_includes,
             )
         )
+        # On adaptive meshes, restrict the fine data from the hanging faces
+        # onto the coarse faces. Only numerical schemes which support
+        # adaptive meshes offer this restriction. On a regular mesh, there
+        # are no hanging faces, i.e. the action set does nothing there.
+        if hasattr(
+            self._solver.numerical_scheme, "create_restriction_of_hanging_faces"
+        ):
+            project_on_faces_task.add_action_set(
+                self._solver.numerical_scheme.create_restriction_of_hanging_faces()
+            )
         # Sommerfeld boundary conditions initialise the ghost grid cells with
         # the initial condition (@ref exahype2.api.blockstructured.BoundaryConditions)
         project_on_faces_task.add_action_set(
@@ -181,13 +256,29 @@ class SetupSimulationOverRegularGrid(Solver.GridConstruction):
             )
         )
 
-        add_auxiliary_variables_to_setup(
-            self._solver, initial_condition_task, project_on_faces_task, ProjectPatchOntoFaces, RollOverUpdatedFace
+        initialise_auxiliary_variables_task = add_auxiliary_variables_to_setup(
+            self._solver,
+            initial_condition_task,
+            project_on_faces_task,
+            ProjectPatchOntoFaces,
+            RollOverUpdatedFace,
+            lambda: InitialiseAuxiliaryVariables(
+                self._solver,
+                "::exahype2::fd::getGridCellCentre",
+                includes='#include "exahype2/fd/PatchUtils.h"\n'
+                + self._solver._get_default_includes()
+                + self._solver.user_solver_includes,
+                guard=self._solver.grid_selector.createCellGuard(),
+            ),
         )
 
         setup_simulation.add_task(refine_task)
         setup_simulation.add_task(consolidate_load_balancing_task)
+        if consolidate_balance_task is not None:
+            setup_simulation.add_task(consolidate_balance_task)
         setup_simulation.add_task(initial_condition_task)
+        if initialise_auxiliary_variables_task is not None:
+            setup_simulation.add_task(initialise_auxiliary_variables_task)
         setup_simulation.add_task(project_on_faces_task)
 
         initial_condition_task.use_cell(
@@ -205,6 +296,35 @@ class SetupSimulationOverRegularGrid(Solver.GridConstruction):
             peano4.api.taskgraph.Task.DataAccess.WRITE,
         )
 
+    def create_switch_off_load_balancing_task(self):
+        """!
+
+        Create the task which switches the load balancing off for the time stepping
+
+        The load balancing is switched off after the last mesh sweep of the setup.
+        Strategies which hand out a finite list of instructions (the hardcoded
+        one) have switched themselves off by then. The task does not depend on
+        anything yet.
+
+        """
+        task = peano4.api.taskgraph.Task(
+            name=f"{self._solver.name}_Consolidate load balancing",
+            entity=peano4.api.taskgraph.Task.GridEntity.GLOBAL,
+        )
+        task.add_action_set(
+            toolbox.loadbalancing.api.actionsets.ToggleLoadBalancing(
+                enable_load_balancing=False, plug_into_prepare_traversal=True
+            )
+        )
+        task.add_action_set(toolbox.loadbalancing.api.actionsets.LoadBalancing())
+        return task
+
+    def _report_task_graph(self, setup_simulation):
+        """!
+
+        Visualise or log the setup task graph, depending on the logger's verbosity
+
+        """
         if peano4.api.Logger().is_visualisation:
             setup_simulation.visualise(
                 title="Setup task graph for {}".format(self._solver.name)

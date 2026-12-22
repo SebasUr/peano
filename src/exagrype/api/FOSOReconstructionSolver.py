@@ -18,9 +18,9 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
 
     The solver is the second partner in the ping-pong of the first-/second-order
     reconstructed CCZ4 formulation (@ref page_exagrype_fo_so_ccz4). Where the
-    CCZ4 solver sees 25 unknowns and 34 auxiliary variables (the derivatives),
-    the reconstruction solver sees the same 59 entries the other way round: its
-    34 unknowns are the derivatives, and its 25 auxiliary variables are the
+    CCZ4 solver sees 25 unknowns and 33 auxiliary variables (the derivatives),
+    the reconstruction solver sees the same 58 entries the other way round: its
+    33 unknowns are the derivatives, and its 25 auxiliary variables are the
     unknowns of the CCZ4 solver. Nothing is copied: the derivatives are the
     very patch that the CCZ4 solver holds as auxiliary variables "Derivatives",
     and the reconstruction reads the CCZ4 solver's patch.
@@ -36,8 +36,9 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
       solvers is the one of the CCZ4 solver.
     - It does neither add lopsided advection nor enforce constraints.
     - It has no grid construction of its own, no plotter and no mesh
-      adaptation. The CCZ4 solver builds the mesh and initialises the
-      derivatives.
+      adaptation. The CCZ4 solver builds the mesh and sets the initial
+      condition of its unknowns. The host adds the reconstruction of the
+      derivatives to the setup (create_setup_task_graph()).
 
     Users do not create the solver themselves: exagrype.api.FOSOSolver
     creates it and realises it right after the CCZ4 solver. The solver has no
@@ -50,43 +51,73 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
     For each stage of the Runge-Kutta scheme of the CCZ4 solver (once for FV),
     the solver creates a chain of tasks in a task graph of its own:
 
-    1. Interpolate the coarse face data of the primary variables and of the
-       derivatives onto hanging faces (two parallel tasks). From the point of view
-       of this solver, the primary variables are auxiliary variables that are to be
-       interpolated, and the derivative variables are the unknowns.
-    2. Reconstruct the primary variables and the derivative variables
-       (halo from the cell and the faces). The two tasks run in parallel,
-       and each waits for its interpolation.
-    3. Apply the stencil, i.e. recompute the derivatives from the primary variables.
-    4. Project the derivatives onto the faces.
-    5. Restrict them on hanging faces, but only if the derivatives' mode
-       (@ref exahype2.api.AuxiliaryVariables.Mode) is CHANGING_ON_FACES, which it is.
-    6. Roll the face data over.
+    1. Reconstruct the primary variables and the derivative variables
+       (halo from the cell and the faces). The two tasks run in parallel.
+       Each first interpolates the coarse face data onto the hanging faces.
+       From the point of view of this solver, the primary variables are
+       auxiliary variables, and the derivative variables are the unknowns.
+    2. Apply the stencil, i.e. recompute the derivatives from the primary variables.
+    3. Project the derivatives onto the faces, restrict them from the
+       hanging faces onto the coarse faces and roll the face data over. The
+       restriction exists only if the derivatives' mode
+       (@ref exahype2.api.AuxiliaryVariables.Mode) is CHANGING_ON_FACES,
+       which it is.
+
+    Interpolation and restriction are no tasks of their own, but ride along
+    with the tasks which read and write the face data
+    (src/exahype2/api/adrs/0001-interpolation-and-restriction-ride-along-with-face-users.md):
+    Peano creates a hanging face before it enters the adjacent fine cell, and
+    destroys it after it has left the cell. Within one task, the interpolation
+    hence always precedes the reconstruction, and the restriction always
+    follows the projection, whatever traversals the task graph compiler
+    builds. The CCZ4 solver interpolates the faces of the unknowns once more
+    in its own reconstruction. This second interpolation is required: Its
+    reconstruction runs several mesh traversals later, when the hanging faces
+    of the first one do not exist anymore.
+
+    The roll over is part of the projection, too, as in
+    src/exahype2/api/fv/adrs/0003-roll-over-is-part-of-the-projection.md:
+    The update of the face data is temporary, i.e. it lives for one mesh
+    traversal. Peano touches a face for the last time after both adjacent
+    cells have projected onto it, and the roll over acts then. As a task of
+    its own, it would copy the update only if the task graph compiler happens
+    to fuse it into the traversal of the projection. The roll over of the
+    derivatives reads neither the time stamp nor the time step size, i.e.
+    src/exahype2/api/rkfd4/adrs/0001-time-step-size-after-roll-over.md does
+    not constrain it. The CCZ4 solver's own roll over (of exahype2.api.rkfd4)
+    is part of its projection, too
+    (src/exahype2/api/rkfd4/adrs/0004-roll-over-is-part-of-the-projection.md).
+
+    The setup needs the derivatives of the initial condition, too, as the
+    initial condition sets the unknowns of the CCZ4 solver only. The solver
+    therefore builds one more chain for the setup (create_setup_task_graph()).
+    It lacks the reconstruction of the derivative variables, as there are no
+    previous derivatives yet, and the stencil does not read them.
 
     The graph has no dependencies between stages. The host concatenates the graph with the
-    one of the CCZ4 solver (exagrype.api.FOSOSolver.couple()): The first tasks of
-    a stage wait for what the CCZ4 solver's interpolation of the derivatives
-    in this stage waited for, and the interpolation of the primary variables
-    additionally waits for the CCZ4 solver's interpolation of the unknowns (both
-    write the same faces).
-    The chain is a block between the CCZ4 solver's interpolation of the unknowns and
-    the rest of the stage: The CCZ4 solver's interpolation of the derivatives
-    (and thus the reconstruction of their halos) and its reconstruction of
-    the unknowns wait for the last task. In terms of
+    one of the CCZ4 solver (exagrype.api.FOSOSolver._couple()): The first tasks of
+    a stage wait for what the CCZ4 solver's reconstructions of the unknowns and
+    of the derivatives in this stage waited for (partner_task_names()). Both
+    read the face data which the chain reads or writes, and each interpolates
+    its face data onto the hanging faces itself.
+    The chain is a block in front of the rest of the stage: Both
+    reconstructions of the CCZ4 solver wait for the last task. In terms of
     @ref page_exahype_programmers_guide_coupling, this is a multiplicative
     coupling, with the coupling repeated per stage.
 
     ## Shortcomings
 
-    - Domain boundaries other than periodic ones and Sommerfeld boundary
-      conditions are not supported, as the reconstruction reads the halo of the
-      CCZ4 solver's unknowns before the Dirichlet boundary conditions
-      are applied. The reconstruction takes the same dependencies as the
-      CCZ4 solver's reconstruction, which makes it work in principle, but this has
-      not been tested.
+    - Only periodic domains are supported. The task graph is ready for
+      Dirichlet boundary conditions (the reconstruction waits for the
+      boundary task of the CCZ4 solver), but the generated code does not
+      compile: The boundary routines of the schemes call
+      dirichletBoundaryConditions() and the Sommerfeld routines without
+      the auxiliary variables, which the solver's signatures expect.
+      Furthermore, nobody sets the derivatives in the ghost grid cells
+      outside of the domain.
     - Supported are exahype2.api.rkfd4.CentralDifferencesWithRungeKutta
-      (fourth-order stencil, halo of at least three grid cells, one task per
-      Runge-Kutta stage) and exahype2.api.fv.RusanovWithExplicitEuler
+      (fourth-order stencil, the scheme's halo of two or more grid cells, one
+      task per Runge-Kutta stage) and exahype2.api.fv.RusanovWithExplicitEuler
       (second-order central differences, overlap of one is enough, a single
       task as there is a single stage). The optimistic Finite Volume scheme is
       not supported.
@@ -98,8 +129,9 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
 
         The reconstruction solver builds no mesh
 
-        The CCZ4 solver constructs the mesh, and initialises the derivatives
-        which are the unknowns of the reconstruction solver.
+        The CCZ4 solver constructs the mesh. The derivatives, which are the
+        unknowns of the reconstruction solver, are reconstructed by
+        exagrype.api.FOSOReconstructionSolver.FOSOReconstructionSolver.create_setup_task_graph().
 
         """
 
@@ -128,10 +160,6 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
         self.grid_construction = FOSOReconstructionSolver.NoGridConstruction(self)
         self.add_user_solver_includes('\n#include "repositories/SolverRepository.h"\n')
         self._forward_time_stamps_and_time_step_sizes()
-
-    @property
-    def task_graph_title_suffix(self) -> str:
-        return f" (reconstruction part of {self.ccz4.name})"
 
     def _forward_time_stamps_and_time_step_sizes(self):
         """!
@@ -171,15 +199,9 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
         scheme = ccz4.numerical_scheme
         match scheme:
             case exahype2.api.rkfd4.CentralDifferencesWithRungeKutta():
-                if scheme.HALO_SIZE < 3:
-                    raise ValueError(
-                        f"Reconstruction {name}: the halo of the scheme of {ccz4.name} has to be "
-                        f"at least three, but is {scheme.HALO_SIZE}. The solver evaluates fluxes and "
-                        "non-conservative products on the faces of the cell, i.e. it needs the "
-                        "derivatives one layer outside of the cell, and the fourth-order stencil reaches "
-                        "two further layers. Use a scheme with lopsided advection or "
-                        "exagrype.api.FD4WithKODissipation."
-                    )
+                # The stencil reaches two layers out, i.e. any halo of the scheme
+                # suffices. The derivatives of the halo come from the
+                # neighbour via the faces.
                 actionsets = exahype2.api.rkfd4.actionsets
                 reconstruction_function = "reconstructFirstDerivativesFD4"
                 stages = scheme.rk_order
@@ -213,24 +235,70 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
 
         Names of the tasks of the CCZ4 solver which the reconstruction of a stage interacts with
 
+        These are the two tasks of the stage which read the face data that
+        the reconstruction reads or writes. Each of them also interpolates its
+        face data onto the hanging faces, as interpolation is no task of its
+        own (src/exahype2/api/adrs/0001-interpolation-and-restriction-ride-along-with-face-users.md).
+
         @param stage: int
           Stage of the Runge-Kutta scheme, 0 for Finite Volumes.
 
-        @return unknowns_interpolation, derivatives_interpolation, reconstruction
-          Names of the tasks that interpolate the unknowns onto hanging faces,
-          interpolate the derivatives, and reconstruct the unknowns (halo).
-          The first reconstruction tasks of the stage wait for what the second one
-          waits for, and the second and third one wait for the last
-          reconstruction task. @ref exagrype.api.FOSOSolver.couple()
+        @return unknowns_reconstruction, derivatives_reconstruction
+          Names of the tasks that reconstruct the halo of the unknowns and
+          the one of the derivatives. The first reconstruction tasks of the
+          stage wait for what these two wait for, and both wait for the last
+          reconstruction task. @ref exagrype.api.FOSOSolver._couple()
+
+        @todo The suffix " stage k" is a convention which this routine and
+          exahype2.api.rkfd4.CentralDifferencesWithRungeKutta spell out
+          independently. If the scheme changes it, the lookup in _couple()
+          fails. The schemes should rather offer a routine which yields the
+          name of the reconstruction task of stage k (the Finite Volumes
+          without suffix), and this routine should call it.
 
         """
         ccz4 = self.ccz4
         suffix = f" stage {stage}" if self._layout()[4] else ""
-        return (
-            f"{ccz4.name}_Interpolate hanging faces{suffix}",
-            f"{ccz4.name}_Interpolate {ccz4.derivatives.name} on hanging faces{suffix}",
-            f"{ccz4.name}_Reconstruct{suffix}",
+        derivatives = exahype2.api.AuxiliaryVariables.RECONSTRUCTION_TASK_NAME.format(
+            ccz4.derivatives.name
         )
+        return (
+            f"{ccz4.name}_{ccz4.numerical_scheme.RECONSTRUCTION_TASK_NAME}{suffix}",
+            f"{ccz4.name}_{derivatives}{suffix}",
+        )
+
+    def _reconstruction_call(self, reconstruction_function: str, n: int, h: int) -> str:
+        """!
+
+        C++ which recomputes the derivatives of a cell from its unknowns
+
+        The call hands the table of the CCZ4 solver
+        (@ref exagrype.api.FOSOCCZ4Solver.FOSOCCZ4Solver.derivative_table()) to
+        the C++ routine, which knows nothing about CCZ4 itself
+        (src/exagrype/ccz4/adrs/0005-one-table-defines-the-auxiliary-derivatives.md).
+
+        @param reconstruction_function: str
+          exagrype::ccz4::reconstructFirstDerivativesFD4 or
+          exagrype::ccz4::reconstructFirstDerivativesCentralDifferences.
+
+        @param n: int
+          Grid cells per axis of a patch.
+
+        @param h: int
+          Halo of the reconstructed unknowns.
+
+        """
+        ccz4 = self.ccz4
+        unknown, axis, factor = ccz4.derivative_table()
+        return f"""{{
+    constexpr int    differentiatedUnknown[] = {{{", ".join(str(i) for i in unknown)}}};
+    constexpr int    axis[]                  = {{{", ".join(str(i) for i in axis)}}};
+    constexpr double factor[]                = {{{", ".join(repr(f) for f in factor)}}};
+    ::exagrype::ccz4::{reconstruction_function}(
+      oldQWithHalo, marker.h(), {n}, {h}, {ccz4.unknowns}, {len(unknown)},
+      differentiatedUnknown, axis, factor, newQ
+    );
+  }}"""
 
     def create_task_graph(
         self, exahype2_project, peano_project, stage: int, number_of_stages: int
@@ -241,8 +309,9 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
 
         The CCZ4 solver has to be realised before, as the routine needs its
         data. The graph holds one chain of tasks, without any dependency on the
-        CCZ4 solver's tasks. Its sources are the two interpolation tasks, its only
-        sink the roll over. The host (exagrype.api.FOSOSolver) wires the chain
+        CCZ4 solver's tasks. Its sources are the two reconstruction tasks of
+        the halos (each interpolates the hanging faces first), its only sink
+        the projection (which restricts and rolls over). The host (exagrype.api.FOSOSolver) wires the chain
         into the stage of the CCZ4 solver.
 
         @param exahype2_project: exahype2.api.Project
@@ -260,7 +329,52 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
         @return peano4.api.taskgraph.Graph
 
         """
-        reconstruction = self
+        per_stage = self._layout()[4]
+        return self._create_chain(
+            peano_project,
+            stage_input=(self.ccz4._patch if stage == 0 else self.ccz4._stage_input),
+            suffix=f" stage {stage}" if per_stage else "",
+            reconstruct_derivative_halo=True,
+        )
+
+    def create_setup_task_graph(self, exahype2_project, peano_project):
+        """!
+
+        Create the chain which reconstructs the derivatives of the initial condition
+
+        The chain is the one of a stage (create_task_graph()) applied to the
+        unknowns of the CCZ4 solver, yet without the task which reconstructs
+        the halo of the derivative variables. Its source is the
+        reconstruction of the primary variables, which reads the face data of
+        the unknowns, i.e. the chain has to follow their projection onto the
+        faces. Its sink projects the derivatives onto the faces, restricts
+        and rolls over. The host (exagrype.api.FOSOSolver) wires the chain
+        into the setup.
+
+        @param exahype2_project: exahype2.api.Project
+          The project that hosts the solvers (unused).
+
+        @param peano_project: peano4.api.Project
+          The Peano project that the exahype2 project assembles.
+
+        @return peano4.api.taskgraph.Graph
+
+        """
+        return self._create_chain(
+            peano_project,
+            stage_input=self.ccz4._patch,
+            suffix="",
+            reconstruct_derivative_halo=False,
+        )
+
+    def _create_chain(
+        self, peano_project, stage_input, suffix: str, reconstruct_derivative_halo: bool
+    ):
+        """!
+
+        The chain of tasks behind create_task_graph() and create_setup_task_graph()
+
+        """
         ccz4 = self.ccz4
         name = self.name
         scheme, actionsets, reconstruction_function, stages, per_stage = self._layout()
@@ -302,13 +416,7 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
             )
         primary_halo, derivative_halo = self._scratch_halos
 
-        functor = (
-            f"::exagrype::ccz4::{reconstruction_function}("
-            f"oldQWithHalo, marker.h(), {n}, {h}, newQ);"
-        )
-
-        stage_input = ccz4._patch if stage == 0 else ccz4._stage_input
-        suffix = f" stage {stage}" if per_stage else ""
+        functor = self._reconstruction_call(reconstruction_function, n, h)
 
         def create_task(task_name):
             task = peano4.api.taskgraph.Task(
@@ -328,6 +436,13 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
             ccz4._patch_overlap_current_time_step, Access.READ_AND_WRITE
         )
         reconstruct_primary.add_action_set(
+            toolbox.blockstructured.api.InterpolateHangingFaces(
+                ccz4._patch_overlap_current_time_step,
+                scheme=scheme.interpolation,
+                additional_includes=includes,
+            )
+        )
+        reconstruct_primary.add_action_set(
             toolbox.blockstructured.api.ReconstructPatchWithHalo(
                 patch=stage_input,
                 patch_overlap=ccz4._patch_overlap_current_time_step,
@@ -337,79 +452,61 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
                 additional_includes=includes,
             )
         )
-        ## Interpolate the coarse face data of the primary variables and of
-        ## the derivatives onto the hanging faces before the reconstruction
-        ## reads the faces. From the point of view of this solver, both are
-        ## auxiliary data that is to be interpolated.
-        interpolate_primary = create_task(
-            "Interpolate primary variables on hanging faces"
-        )
-        interpolate_primary.use_face(
-            ccz4._patch_overlap_current_time_step, Access.READ_AND_WRITE
-        )
-        interpolate_primary.add_action_set(
-            toolbox.blockstructured.api.InterpolateHangingFaces(
-                ccz4._patch_overlap_current_time_step,
-                scheme=scheme.interpolation,
-                additional_includes=includes,
+        reconstructions = [reconstruct_primary]
+        if reconstruct_derivative_halo:
+            reconstruct_derivatives = create_task("Reconstruct derivative variables")
+            reconstruct_derivatives.use_cell(derivatives.patch, Access.READ_AND_WRITE)
+            reconstruct_derivatives.use_cell(derivative_halo, Access.WRITE)
+            reconstruct_derivatives.use_face(
+                derivatives.patch_overlap_current_time_step, Access.READ_AND_WRITE
             )
-        )
-        interpolate_derivatives = create_task(
-            "Interpolate derivative variables on hanging faces"
-        )
-        interpolate_derivatives.use_face(
-            derivatives.patch_overlap_current_time_step, Access.READ_AND_WRITE
-        )
-        interpolate_derivatives.add_action_set(
-            toolbox.blockstructured.api.InterpolateHangingFaces(
-                derivatives.patch_overlap_current_time_step,
-                scheme=scheme.interpolation,
-                additional_includes=includes,
+            reconstruct_derivatives.add_action_set(
+                toolbox.blockstructured.api.InterpolateHangingFaces(
+                    derivatives.patch_overlap_current_time_step,
+                    scheme=scheme.interpolation,
+                    additional_includes=includes,
+                )
             )
-        )
-        reconstruct_derivatives = create_task("Reconstruct derivative variables")
-        reconstruct_derivatives.use_cell(derivatives.patch, Access.READ_AND_WRITE)
-        reconstruct_derivatives.use_cell(derivative_halo, Access.WRITE)
-        reconstruct_derivatives.use_face(
-            derivatives.patch_overlap_current_time_step, Access.READ_AND_WRITE
-        )
-        reconstruct_derivatives.add_action_set(
-            toolbox.blockstructured.api.ReconstructPatchWithHalo(
-                patch=derivatives.patch,
-                patch_overlap=derivatives.patch_overlap_current_time_step,
-                reconstructed_patch=derivative_halo,
-                guard=cell_guard,
-                add_assertions_to_halo_exchange=False,
-                additional_includes=includes,
+            reconstruct_derivatives.add_action_set(
+                toolbox.blockstructured.api.ReconstructPatchWithHalo(
+                    patch=derivatives.patch,
+                    patch_overlap=derivatives.patch_overlap_current_time_step,
+                    reconstructed_patch=derivative_halo,
+                    guard=cell_guard,
+                    add_assertions_to_halo_exchange=False,
+                    additional_includes=includes,
+                )
             )
-        )
+            reconstructions.append(reconstruct_derivatives)
 
         ## The stencil
         apply_stencil = create_task("Reconstruct derivatives")
         apply_stencil.use_cell(primary_halo, Access.READ_AND_DISCARD)
-        apply_stencil.use_cell(derivative_halo, Access.READ_AND_DISCARD)
+        if reconstruct_derivative_halo:
+            apply_stencil.use_cell(derivative_halo, Access.READ_AND_DISCARD)
         apply_stencil.use_cell(derivatives.patch, Access.READ_AND_WRITE)
         apply_stencil.add_action_set(
             ApplyReconstructionFunctor(
                 patch=derivatives.patch,
                 primary_variables_with_halo=primary_halo,
-                derivative_variables_with_halo=derivative_halo,
+                derivative_variables_with_halo=(
+                    derivative_halo if reconstruct_derivative_halo else None
+                ),
                 functor_implementation=functor,
                 guard=cell_guard,
                 additional_includes=includes,
             )
         )
-        apply_stencil.add_dependency(reconstruct_primary)
-        apply_stencil.add_dependency(reconstruct_derivatives)
+        for reconstruction in reconstructions:
+            apply_stencil.add_dependency(reconstruction)
 
         ## Project the derivatives onto the faces
         project = create_task("Project derivative variables onto faces")
         project.use_cell(derivatives.patch, Access.READ_AND_WRITE)
         project.use_face(derivatives.patch_overlap_update, Access.TEMPORARY)
-        ## Declared to make the compiler start a new mesh traversal here (it
-        ## does not fuse tasks with conflicting face data). The projection, the
-        ## restriction and the roll over share the temporary update patch,
-        ## i.e. they have to run in one traversal.
+        ## The roll over writes the face data. The declaration also makes the
+        ## compiler start a new mesh traversal here (it does not fuse tasks
+        ## with conflicting face data).
         project.use_face(derivatives.patch_overlap_current_time_step, Access.WRITE)
         project.add_action_set(
             actionsets.ProjectPatchOntoFaces(
@@ -419,16 +516,13 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
                 includes=includes,
             )
         )
-        project.add_dependency(apply_stencil)
-        last_task = project
 
         ## Restrict from the hanging faces onto the coarse faces, but only
-        ## if the derivatives are allowed to change, i.e. in the
-        ## sense of the auxiliary variables' mode CHANGING_ON_FACES.
+        ## if the derivatives are allowed to change, i.e. in the sense of the
+        ## auxiliary variables' mode CHANGING_ON_FACES. Peano destroys a
+        ## hanging face after the fine cell has projected onto it.
         if derivatives.mode == exahype2.api.AuxiliaryVariables.Mode.CHANGING_ON_FACES:
-            restrict = create_task("Restrict derivative variables on hanging faces")
-            restrict.use_face(derivatives.patch_overlap_update, Access.TEMPORARY)
-            restrict.add_action_set(
+            project.add_action_set(
                 toolbox.blockstructured.api.RestrictHangingFaces(
                     derivatives.patch_overlap_update,
                     scheme=scheme.restriction,
@@ -436,16 +530,8 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
                     additional_includes=includes,
                 )
             )
-            restrict.add_dependency(last_task)
-            last_task = restrict
-
-        ## Roll over
-        roll_over = create_task("Roll over derivative variable faces")
-        roll_over.use_face(derivatives.patch_overlap_update, Access.TEMPORARY)
-        roll_over.use_face(
-            derivatives.patch_overlap_current_time_step, Access.TEMPORARY
-        )
-        roll_over.add_action_set(
+        ## Roll over within the same task, as the update is temporary
+        project.add_action_set(
             actionsets.RollOverUpdatedFace(
                 derivatives.patch_overlap_current_time_step,
                 derivatives.patch_overlap_update,
@@ -453,10 +539,7 @@ class FOSOReconstructionSolver(exahype2.api.Solver):
                 includes=includes,
             )
         )
-        roll_over.add_dependency(last_task)
-
-        reconstruct_derivatives.add_dependency(interpolate_derivatives)
-        reconstruct_primary.add_dependency(interpolate_primary)
+        project.add_dependency(apply_stencil)
         return graph
 
     def create_readme_descriptor(self, domain_offset, domain_size) -> str:

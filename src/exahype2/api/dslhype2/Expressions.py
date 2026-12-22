@@ -4,6 +4,8 @@ from collections.abc import Sequence
 from enum import Enum
 from copy import copy, deepcopy
 
+from exahype2.api.dslhype2.Types import Type
+
 """!
 An expression is an object with a value and a type. Since DSLHyPE
 operates predominantly over loops all expressions must provide an index_at
@@ -98,7 +100,7 @@ class Array(Expression):
         self.array_size = size
         assert(len(self.array_size) == 1 or len(self.array_size) == 2)
         self.element_type = element_type
-        self.flatten = flatten | TArray.always_flatten
+        self.flatten = flatten
 
     @abstractmethod
     def get_type(self) -> TArray:
@@ -193,12 +195,11 @@ class Variable(AssignableExpression):
         return self
     
     def index_at(self, indices: Sequence[Element | Variable], get_address = False) -> AssignableExpression:
-        if isinstance(self.get_type(), Element):
+        if isinstance(self.get_type(), TElement):
             return self
-
         array = self.get_value()
         assert (isinstance(array, Array))
-        return Subscript(self, array.calculate_indices(indices), get_address)
+        return Subscript(self, array.calculate_indices(indices), flatten=array.flatten, get_address=get_address)
 
     def __add__(self, rhs: Element | Variable) -> Variable | Element:
         if isinstance(self.get_type(), TElement) and isinstance(rhs.get_type(), TElement):
@@ -284,6 +285,23 @@ class Float(Element):
     def print(self, printer, indent_level: int = 0):
         return printer.print_float(self, indent_level)
 
+class Vector(Element):
+    def __init__(self, values: list[Element], base_type: TElement):
+        self.values = values
+        self.base_type = base_type
+
+    def convert_integers_to_indices(self) -> Vector:
+        return self
+
+    def convert_indices_to_integers(self) -> Vector:
+        return self
+    
+    def get_type(self) -> TVector:
+        return TVector(self.base_type, len(self.values))
+
+    def print(self, printer, indent_level: int = 0):
+        return printer.print_vector(self, indent_level)
+
 class Operator(Enum):
     ADDITION = 1
     SUBTRACTION = 2
@@ -354,33 +372,73 @@ class ElementIndex(Element):
     def print(self, printer, indent_level: int = 0):
         return printer.print_element_index(self, indent_level)
 
+class FunctionCallExpression(Expression):
+    def __init__(self, name: Name, return_type: Type, arguments: list[Expression], type: TFunction):
+        self.name = name
+        self.return_type = return_type
+        self.function_type = type
+        self.arguments = arguments
+
+    def index_at(self, indices: Sequence[Element], get_address = False) -> FunctionCallExpression:
+        return FunctionCallExpression(self.name, self.return_type, [argument.index_at(indices, get_address) for argument in self.arguments], self.function_type)
+    
+    def get_type(self) -> Type:
+        return self.return_type
+
+    def print(self, printer, indent_level: int = 0):
+        return printer.print_function_call_expression(self, indent_level)
+
+class IndexVector(Expression):
+    def __init__(self, dimensions: int, offsets: list[Element] | None = None):
+        """!
+
+        @param offsets: [Element] or None
+          Added to the indices per axis, e.g. the first volume of an
+          iteration range whose loops start from 0.
+
+        """
+        self.dimensions = dimensions
+        self.offsets = offsets
+
+    # An Index returns a Vector<int, Dimensions> representing the index of the current position being considered
+    def index_at(self, indices: Sequence[Element], get_address = False):
+        result = list(indices[0:self.dimensions])
+        if self.offsets is not None:
+            result = [index + offset for index, offset in zip(result, self.offsets)]
+        return Vector(result, TIndex())
+
+    def get_type(self) -> Type:
+        return TVector(TIndex(), self.dimensions)
+
+    def print(self, printer, indent_level: int = 0):
+        raise Exception("An Index object should not be printed directly")
+
 class External(Expression):
-    def __init__(self, reference: str):
-        self.reference = reference
+    def __init__(self, name: Name, type: Type):
+        self.name = name
+        self.type = type
 
     def index_at(self, indices: Sequence[Element], get_address = False) -> None:
         raise Exception("External references should not be indexed")
 
-    def get_type(self) -> None:
-        raise Exception("External references have no type to obtain")
+    def get_type(self) -> Type:
+        return self.type
 
     def print(self, printer, indent_level: int = 0):
-        raise Exception("External references should not have print called on them")
+        return self.name.print(printer, indent_level)
 
 class ExternalStructField(External):
     def __init__(self, struct_name: Name, struct_type: TStruct, field_name: Name):
         self.struct_name = struct_name
         self.struct_type = struct_type
         self.field_name = field_name
-        External.__init__(self, self.struct_name.id + "." + self.field_name.id)
+        External.__init__(self, Name(self.struct_name.id + "." + self.field_name.id), self.get_type())
 
     def get_type(self) -> Type:
-        print (self.field_name.id)
-        print ([(name.id, type) for (name, type) in self.struct_type.fields.items()])
         return self.struct_type.fields[self.field_name]
 
 class DataBlock(Array):
-    def __init__(self, iteration_range: Sequence[Sequence[Element | Variable]], value: Element | ExternalStructField | FunctionCall | None, flatten):
+    def __init__(self, iteration_range: Sequence[Sequence[Element | Variable]], value: Element | External | FunctionCall | None, flatten):
         self.value = value
         self.iteration_range = iteration_range
 
@@ -391,7 +449,7 @@ class DataBlock(Array):
 
         if isinstance(value, Element):
             element_type = value.get_type()
-        elif isinstance(value, ExternalStructField):
+        elif isinstance(value, External):
             external_type = value.get_type()
             assert(isinstance(external_type, TArray))
             element_type = external_type.element_type
@@ -408,7 +466,7 @@ class DataBlock(Array):
 
 
     def calculate_indices(self, indices: Sequence[Element | Variable]) -> list[Element|Variable]:
-        if len(self.iteration_range) == 1 or self.flatten:
+        if len(self.iteration_range) == 1:
             return [Array.linearise_index(indices, self.size_in_memory)]
         else:
             outer_index = indices[-1]
@@ -457,7 +515,6 @@ class DataBlockBinaryOperation(DataBlock):
         self.rhs = rhs
 
         if isinstance(self.lhs.get_type(), TDataBlock) and isinstance(self.rhs.get_type(), TDataBlock):
-            flatten = self.lhs.get_type().flatten or self.rhs.get_type().flatten
             if isinstance(self.lhs, Variable): 
                 lhs_value = self.lhs.get_value()
                 assert(isinstance(lhs_value, DataBlock))
@@ -495,7 +552,6 @@ class DataBlockBinaryOperation(DataBlock):
                     iteration_range[0][1] = rhs_iteration_range[0][1]
 
         elif type(self.lhs.get_type()) is TDataBlock:
-            flatten = self.lhs.get_type().flatten
             if isinstance(self.lhs, Variable): 
                 lhs_value = self.lhs.get_value()
                 assert(isinstance(lhs_value, DataBlock))
@@ -505,7 +561,6 @@ class DataBlockBinaryOperation(DataBlock):
                 lhs_iteration_range = self.lhs.iteration_range
             iteration_range = deepcopy(lhs_iteration_range)
         else:
-            flatten = self.rhs.get_type().flatten
             if isinstance(self.rhs, Variable): 
                 rhs_value = self.rhs.get_value()
                 assert(isinstance(rhs_value, DataBlock))
@@ -515,7 +570,7 @@ class DataBlockBinaryOperation(DataBlock):
                 rhs_iteration_range = self.rhs.iteration_range
             iteration_range = deepcopy(rhs_iteration_range)
 
-        super().__init__(iteration_range, None, flatten)
+        super().__init__(iteration_range, None, TArray.flatten_temporaries)
 
     def index_at(self, indices: Sequence[Element | Variable], get_address = False) -> Expression:
         lhs = self.lhs.index_at(indices)
@@ -526,8 +581,23 @@ class DataBlockBinaryOperation(DataBlock):
 
 class DataBlockUnaryOperation(DataBlock):
     def __init__(self, operator: Operator, operand: Expression):
+        assert(isinstance(operand.get_type(), TDataBlock))
+        if isinstance(operand, Variable):
+            iteration_range = operand.get_value().iteration_range
+            flatten = operand.get_value().flatten
+        else:
+            iteration_range = operand.iteration_range
+            flatten = operand.flatten
+
         self.operator = operator
         self.operand = operand
+        super().__init__(iteration_range, None, flatten)
+
+
+    def index_at(self, indices: Sequence[Element | Variable], get_address = False) -> Expression:
+            element = self.operand.index_at(indices)
+            assert(isinstance(element, Element) or isinstance(element, Variable) or isinstance(element, Subscript))
+            return ElementUnaryOperation(self.operator, element)
 
 class DataBlockIndex(DataBlock):
     def __init__(self, vector_data_block: Variable, index: Index):
@@ -542,14 +612,19 @@ class DataBlockIndex(DataBlock):
         return ElementIndex(self.vector_data_block.index_at(indices), self.index)
     
 class Subscript(AssignableExpression):
-    def __init__(self, base: AssignableExpression, indices: list[Element | Variable], get_address = False):
+    def __init__(self, base: AssignableExpression, indices: list[Element | Variable], flatten = False, get_address = False):
         assert(len(indices) == 1 or len(indices) == 2)
         for index in indices:
             if not isinstance(index.get_type(), TIndex):
                 raise Exception("Index of subscript must be of index type")
+            
         self.base = base
+        self.flatten = flatten
         self.indices = indices
         self.get_address = get_address
+        if self.flatten and len(self.indices) == 2:
+            assert (isinstance(self.base, Variable) and isinstance(self.base.get_value(), Array))
+            self.flattened_index = self.indices[0] * self.base.get_value().array_size[-1] + self.indices[1]
 
     def get_type(self) -> Type:
         return self.base.get_type()
@@ -562,3 +637,12 @@ class Subscript(AssignableExpression):
     
     def print(self, printer, indent_level: int = 0):
         return printer.print_subscript(self, indent_level)
+
+# This is useful for creating objects for function arguments to add to Variable.symbol_map
+def create_default_expression_from_type(type: Type):
+    if isinstance(type, TFloat):
+        return Float(0.0)
+    if isinstance(type, Integer):
+        return Integer(0)
+    if isinstance(type, TVector):
+        return Vector([create_default_expression_from_type(type.base_type)] * type.dimensions, type.base_type)

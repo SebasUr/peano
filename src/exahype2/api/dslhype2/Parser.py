@@ -1,5 +1,6 @@
 import ast_comments as ast, inspect
 from collections.abc import Sequence
+from collections import OrderedDict
 import exahype2.api.dslhype2.AbstractSyntaxTree as AST
 from exahype2.api.PDETerm import PDETerm
 
@@ -15,8 +16,41 @@ class Parser:
             struct_type = self.struct_map[struct_name]
             field_name = AST.Name(sections[1])
             return AST.ExternalStructField(struct_name, struct_type, field_name)
+        elif "[" in string and "]" in string:
+            if "&" in string:
+                # Used for getting subsets of 1D array
+                sections = string.replace('[', ',').replace(']', ',').strip(',').split(',')
+                if len(sections) != 2:
+                    raise Exception("External format is not supported")
+                if sections[0][0] != '&':
+                    raise Exception("& is expected only at the start of an external expression")
+                array_name = AST.Name(sections[0][1:])
+                if array_name not in self.external_type_map:
+                    raise Exception(f"Struct does not exist in external_type_map: {struct_name.id}")
+                index = self._parse_expression(ast.parse(sections[1]).body[0].value)
+                assert(isinstance(index, AST.Integer))
+                index = index.convert_integers_to_indices()
+                return AST.Subscript(AST.External(array_name, self.external_type_map[array_name]), [index], get_address=True)
+            else:
+                # Used for getting 1D index of 2D array
+                sections = string.replace('[', ' ').replace(']', ' ').strip().split(' ')
+                if len(sections) != 2:
+                    raise Exception("External format is not supported")
+                array_name = AST.Name(sections[0])
+                if array_name not in self.external_type_map:
+                    raise Exception(f"Struct does not exist in external_type_map: {struct_name.id}")
+                index = self._parse_expression(ast.parse(sections[1]).body[0].value)
+                assert(isinstance(index, AST.Integer))
+                index = index.convert_integers_to_indices()
+                return AST.Subscript(AST.External(array_name, self.external_type_map[array_name]), [index])
+
         else:
-            return AST.External(string)
+            if AST.Name(string) in self.external_type_map:
+                return AST.External(AST.Name(string), self.external_type_map[AST.Name(string)])
+            elif AST.Name(string) in self.function_map:
+                return AST.External(AST.Name(string), self.function_map[AST.Name(string)])
+            else:
+                raise Exception("External value is not recognised")
     
     def _parse_constant(self, constant: ast.Constant) -> AST.Element | AST.External:
         if type(constant.value) == int:
@@ -54,23 +88,95 @@ class Parser:
 
         # Argument 2 is the source of the DataBlock's data
         source = self._parse_expression(constructor.args[1])
-        if not (isinstance(source, AST.Element) or isinstance(source, AST.ExternalStructField) or isinstance(source, AST.FunctionCall)):
+        if not (isinstance(source, AST.Element) or isinstance(source, AST.External) or isinstance(source, AST.FunctionCallStatement) or (isinstance(source, AST.Subscript) and isinstance(source.base, AST.External))):
             raise Exception(f"DataBlock source is not a supported: {type(source)}")
-        flatten_array_representation = False
-        #if isinstance(source, AST.ExternalStructField):
-        #    flatten_array_representation = True
+        
+        if isinstance(source, AST.FunctionCallStatement):
+            for argument in source.arguments:
+                # A face centre can be on either side of a volume, so using the unmodified index is not enough
+                if isinstance(argument, AST.FunctionCallExpression) and argument.name.id == "getCentreOfFaceWithinPatch":
+                    offsets = [interval[0] for interval in iteration_range[1:-1]]
+                    argument.arguments[-1] = AST.IndexVector(self.dimensions, offsets)
+
+        if isinstance(source, AST.ExternalStructField):
+            flatten_array_representation = source.struct_type.fields[source.field_name].flatten
+        else:
+            flatten_array_representation = AST.TArray.flatten_temporaries
+
         return AST.DataBlock(iteration_range, source, flatten=flatten_array_representation)
 
-    def _parse_evaluation(self, call: ast.Call) -> AST.FunctionCall:
-        function_name = self._parse_expression(call.args[0])
-        assert(isinstance(function_name, AST.External))
-        function_name = AST.Name(function_name.reference)
-        if function_name not in self.function_map:
-            raise Exception("Function name is not recognised")
-        arguments = [self._parse_expression(argument) for argument in call.args[1:]]
-        return AST.FunctionCall(function_name, arguments, self.function_map[function_name], stateless = self.stateless)
+    def _create_volume_size(self, arguments: list[AST.Expression]) -> AST.FunctionCallExpression:
+        """!
 
-    def parse_call(self, call: ast.Call) -> AST.Expression | AST.FunctionCall:
+        Create the call of ::exahype2::fv::getVolumeSize()
+
+        @param arguments: [AST.Expression]
+          Size of the patch and number of volumes per patch axis.
+
+        """
+        return AST.FunctionCallExpression(
+            AST.Name("::exahype2::fv::getVolumeSize"), 
+            AST.TVector(AST.TFloat(), self.dimensions), 
+            arguments, 
+            self.utility_function_map[AST.Name("getVolumeSize")]
+        )
+
+    def _create_centre_of_face_within_patch(self, arguments: list[AST.Expression], offsets: list | None = None) -> AST.FunctionCallExpression:
+        """!
+
+        Create the call of ::exahype2::fv::getCentreOfFaceWithinPatch()
+
+        @param arguments: [AST.Expression]
+          Centre of the patch, size of the patch, number of volumes per
+          patch axis and the face normal.
+
+        @param offsets: [AST.Element]
+          Added per axis to the index of the entry which is currently
+          processed, which yields the index of the volume right of the face.
+
+        """
+        arguments = arguments + [AST.IndexVector(self.dimensions, offsets)]
+        return AST.FunctionCallExpression(
+            AST.Name("::exahype2::fv::getCentreOfFaceWithinPatch"), 
+            AST.TVector(AST.TFloat(), self.dimensions), 
+            arguments, 
+            self.utility_function_map[AST.Name("getCentreOfFaceWithinPatch")]
+        )
+
+    def _create_volume_centre(self, arguments: list[AST.Expression], offsets: list | None = None) -> AST.FunctionCallExpression:
+        """!
+
+        Create the call of ::exahype2::fv::getVolumeCentre()
+
+        @param arguments: [AST.Expression]
+          Centre of the patch, size of the patch and number of volumes per
+          patch axis. The call receives the index of the volume which is
+          currently processed on top.
+
+        @param offsets: [AST.Element] or None
+          Added to this index per axis.
+
+        """
+        arguments = arguments + [AST.IndexVector(self.dimensions, offsets)]
+        return AST.FunctionCallExpression(
+            AST.Name("::exahype2::fv::getVolumeCentre"), 
+            AST.TVector(AST.TFloat(), self.dimensions), 
+            arguments, 
+            self.utility_function_map[AST.Name("getVolumeCentre")]
+        )
+
+    def _parse_evaluation(self, call: ast.Call) -> AST.FunctionCallStatement:
+        external_function = self._parse_expression(call.args[0])
+        assert(isinstance(external_function, AST.External))
+        assert(isinstance(external_function.type, AST.TFunction))
+        function_name = external_function.name
+
+        if function_name not in self.function_map:
+            raise Exception(f"Function name is not recognised: {function_name.id}")
+        arguments = [self._parse_expression(argument) for argument in call.args[1:]]
+        return AST.FunctionCallStatement(function_name, arguments, self.function_map[function_name], stateless = self.stateless)
+
+    def parse_call(self, call: ast.Call) -> AST.Expression | AST.FunctionCallStatement | AST.FunctionCallExpression:
         assert(type(call.func) == ast.Name)
         match call.func.id:
             case "DataBlock":
@@ -96,7 +202,22 @@ class Parser:
                     else:
                         return AST.DataBlockBinaryOperation(AST.Operator.MAX, lhs, rhs)
                 raise Exception("Unknown format for max: 1 or 2 arguments expected")
-
+            # In PatchUtils.h getGridCellCentre just calls getVolumeCentre so we treat them identically here
+            case "getVolumeCentre" | "getGridCellCentre":
+                if len(call.args) != 3:
+                    raise Exception("getVolumeCentre expects 3 arguments")
+                arguments = [self._parse_expression(argument) for argument in call.args]
+                return self._create_volume_centre(arguments)
+            case "getCentreOfFaceWithinPatch":
+                if len(call.args) != 4:
+                    raise Exception("getCentreOfFaceWithinPatch expects 4 arguments")
+                arguments = [self._parse_expression(argument) for argument in call.args]
+                return self._create_centre_of_face_within_patch(arguments)
+            case "getVolumeSize":
+                if len(call.args) != 2:
+                    raise Exception("getVolumeSize expects 4 arguments")
+                arguments = [self._parse_expression(argument) for argument in call.args]
+                return self._create_volume_size(arguments)
             case _:
                 if AST.Name(call.func.id) in AST.Variable.symbol_map:
                     assert(isinstance(AST.Variable.symbol_map[AST.Name(call.func.id)].get_type(), AST.TDataBlock))
@@ -107,7 +228,7 @@ class Parser:
 
         raise Exception(f"Function name is not supported: {call.func.id}")
 
-    def parse_unary_operation(self, operation: ast.UnaryOp) -> AST.ElementUnaryOperation | AST.Element:
+    def parse_unary_operation(self, operation: ast.UnaryOp) -> AST.ElementUnaryOperation | AST.DataBlockUnaryOperation | AST.Element:
         if isinstance(operation.op, ast.USub):
             operand = self._parse_expression(operation.operand)
             if isinstance(operand.get_type(), AST.TElement):
@@ -116,10 +237,10 @@ class Parser:
                     return AST.Integer(-operand.value)
                 return AST.ElementUnaryOperation(AST.Operator.SUBTRACTION, operand)
             else:
-                raise Exception("Unary operations are only supported for elements")
+                return AST.DataBlockUnaryOperation(AST.Operator.SUBTRACTION, operand)
         raise Exception("Only minus is supported among unary operations")
 
-    def parse_binary_operation(self, operation: ast.BinOp) -> AST.ElementBinaryOperation | AST.Element:
+    def parse_binary_operation(self, operation: ast.BinOp) -> AST.ElementBinaryOperation | AST.DataBlockBinaryOperation | AST.Element:
         lhs = self._parse_expression(operation.left)
         rhs = self._parse_expression(operation.right)
 
@@ -230,10 +351,13 @@ class Parser:
             return [AST.DataBlockConstructionFromElement(lhs, rhs)]
         if isinstance(rhs.value, AST.External):
             return [AST.DataBlockConstructionFromExternal(lhs, rhs)]
-        if isinstance(rhs.value, AST.FunctionCall):
+        if isinstance(rhs.value, AST.FunctionCallStatement):
             return [AST.DataBlockConstructionFromFunctionCall(lhs, rhs)]
         if isinstance(rhs, AST.DataBlockBinaryOperation):
             return [AST.DataBlockConstructionFromOperation(lhs, rhs)]
+        if isinstance(rhs.value, AST.Subscript):
+            assert(isinstance(rhs.value.base, AST.External))
+            return [AST.DataBlockConstructionFromExternal(lhs, rhs)]
         raise Exception(f"Source type for DataBlock is not supported: {rhs.value}")
 
     def _parse_construction(self, assignment: ast.Assign) -> list[AST.Statement]:
@@ -275,7 +399,7 @@ class Parser:
         test = if_statement.test.id
 
         for pde_term in self.enabled_pde_terms:
-            if type(pde_term).__name__ == test:
+            if pde_term.NAME == test or type(pde_term).__name__ == test:
                 pde_term_is_in_use = True
 
         statements: list[AST.Statement] = []
@@ -306,7 +430,39 @@ class Parser:
             function_name = AST.Name(function_id)
 
         parsed_function = AST.Function(function_name, function_namespace, stateless)
-        parsed_function.function_map = self.function_map
+        parsed_function.function_map.update(self.function_map)
+        self.utility_function_map = {
+            AST.Name("getVolumeCentre"): 
+            AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, const tarch::la::Vector<{self.dimensions},double>&, int, const tarch::la::Vector<{self.dimensions},int>&)", 
+                OrderedDict({
+                    AST.Name("x"): AST.TVector(AST.TFloat(), self.dimensions),
+                    AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
+                    AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger(),
+                    AST.Name("index"): AST.TVector(AST.TIndex(), self.dimensions)
+                }),
+                return_type=AST.TVector(AST.TFloat(), self.dimensions)
+            ),
+            AST.Name("getCentreOfFaceWithinPatch"): 
+            AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, const tarch::la::Vector<{self.dimensions},double>&, int, int, const tarch::la::Vector<{self.dimensions},int>&)", 
+                OrderedDict({
+                    AST.Name("x"): AST.TVector(AST.TFloat(), self.dimensions),
+                    AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
+                    AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger(),
+                    AST.Name("normal"): AST.TInteger(),
+                    AST.Name("index"): AST.TVector(AST.TIndex(), self.dimensions)
+                }),
+                return_type=AST.TVector(AST.TFloat(), self.dimensions)
+            ),
+            AST.Name("getVolumeSize"): 
+            AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, int)", 
+                OrderedDict({
+                    AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
+                    AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger(),
+                }),
+                return_type=AST.TVector(AST.TFloat(), self.dimensions)
+            ),
+        }
+        parsed_function.utility_functions.update(self.utility_function_map)
         parsed_function.add_arguments(function_arguments)
 
         for statement in function.body:
@@ -319,12 +475,15 @@ class Parser:
 
         return parsed_function
     
-    def parse(self, function, function_id: str|None = None, function_namespace: list[str] = [], function_arguments: list[AST.Argument] = [], function_map: dict[AST.Name, AST.TFunction] = {}, enabled_pde_terms: list[PDETerm] = [], external_variables: dict[AST.Argument,int|float] = {}, stateless: bool = False) -> AST.Function:
+    def parse(self, function, dimensions: int, function_id: str|None = None, function_namespace: list[str] = [], function_arguments: list[AST.Argument] = [], function_map: dict[AST.Name, AST.TFunction] = {}, enabled_pde_terms: list[PDETerm] = [], external_variables: dict[AST.Argument,int|float] = {}, stateless: bool = False) -> AST.Function:
         self.line_number = 1
         self.enabled_pde_terms = enabled_pde_terms
         self.external_variables = external_variables
+        self.function_arguments = function_arguments
         self.function_map = function_map
         self.stateless = stateless
+        self.dimensions = dimensions
+        
         AST.Variable.symbol_map = {}
         AST.ArrayAllocation.array_allocations = []
         
@@ -333,7 +492,12 @@ class Parser:
             if isinstance(argument.type, AST.TStruct):
                 self.struct_map.update({argument.name: argument.type})
 
-        source_code = inspect.getsource(function)
+        self.external_type_map: dict[AST.Name, AST.Type] = {}
+        for argument in function_arguments:
+            self.external_type_map[argument.name] = argument.type
+            AST.Variable.symbol_map[argument.name] = AST.create_default_expression_from_type(argument.type)
+
+        source_code = function if isinstance(function, str) else inspect.getsource(function)
         module = ast.parse(source_code)
         assert (isinstance(module, ast.Module))
         function_definition = module.body[0]

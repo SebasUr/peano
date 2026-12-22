@@ -4,9 +4,9 @@ First-order vs. second-order reconstructed CCZ4: gauge wave benchmark
 
 This is the gauge wave benchmark (@ref benchmarks_exagrype_gauge_wave) with the
 fourth-order Finite Differences (exahype2.api.rkfd4), but we instantiate two
-solvers in one setup: exagrype.api.FOCCZ4Solver, which evolves all 59 CCZ4
+solvers in one setup: exagrype.api.FOCCZ4Solver, which evolves all 58 CCZ4
 unknowns, and exagrype.api.FOSOCCZ4Solver, which evolves 25 of them and obtains
-the 34 first derivatives from the exagrype.api.FOSOReconstructionSolver next to it
+the 33 first derivatives from the exagrype.api.FOSOReconstructionSolver next to it
 (both are hosted by an exagrype.api.FOSOSolver). Both solvers
 use the same Runge-Kutta scheme, the same lopsided advection and no
 dissipation. The two do not yield identical results: The first-order solver
@@ -92,17 +92,20 @@ Finite Differences with classic Runge-Kutta 4 and lopsided advection, no dissipa
 adaptive time step size (CFL), end time 0.1 (about 33 time steps). Both solvers
 use the same numerical scheme. We compare the 25 evolved unknowns at the end of the
 run. The last column shows how far the first-order solution moved away from its
-initial condition, i.e. the scale of the dynamics.
+initial condition, i.e. the scale of the dynamics. The second-order solver computes the
+pure second derivatives with the compact stencil
+(src/exagrype/ccz4/adrs/0006-the-second-order-solver-uses-compact-second-derivatives.md);
+the numbers before this change are given in the next section.
 
 | unknown | max abs. difference SO vs. FO | relative L2 difference | max abs. change of FO in the run |
 |---|---|---|---|
-| G (xx, yy, zz) | 7.6e-6 / 4.1e-6 / 4.1e-6 | 3.4e-6 / 1.8e-6 / 1.8e-6 | 4.2e-2 / 2.1e-2 / 2.1e-2 |
-| K (xx, yy, zz) | 7.7e-5 / 4.1e-5 / 4.1e-5 | 2.3e-4 | 1.4e-1 / 7.9e-2 / 7.9e-2 |
-| lapse | 2.5e-6 | 1.0e-6 | 3.1e-2 |
-| phi | 2.0e-6 | 8.7e-7 | 1.1e-2 |
-| traceK | 1.3e-4 | 2.4e-4 | 2.3e-1 |
-| Z (x) | 5.0e-5 | 7.7e-5 | 3.1e-1 |
-| theta | 3.6e-5 | (not meaningful) | 1.9e-5 |
+| G (xx, yy, zz) | 7.0e-6 / 3.9e-6 / 3.9e-6 | 2.8e-6 / 1.5e-6 / 1.5e-6 | 4.2e-2 / 2.1e-2 / 2.1e-2 |
+| K (xx, yy, zz) | 8.4e-5 / 4.7e-5 / 4.7e-5 | 2.4e-4 / 2.5e-4 / 2.5e-4 | 1.4e-1 / 7.9e-2 / 7.9e-2 |
+| lapse | 2.3e-6 | 9.3e-7 | 3.1e-2 |
+| phi | 2.0e-6 | 7.7e-7 | 1.1e-2 |
+| Kex | 1.4e-4 | 2.6e-4 | 2.3e-1 |
+| Z (x) | 5.1e-5 | 7.9e-5 | 3.1e-1 |
+| theta | 4.1e-5 | (not meaningful) | 1.9e-5 |
 | all others (off-diagonals, shift, b, Z_y, Z_z) | 0 | 0 | 0 |
 
 **Reading the table.** The two solvers agree to 1e-6 to 1e-4 in absolute terms,
@@ -126,10 +129,10 @@ jobs, so treat with care), one reported TimeStep phase took about 0.15 s for the
 first-order solver and about 0.21 s for the second-order solver on this mesh,
 i.e. SO is about 40% slower per step. This is expected: SO reconstructs the
 derivatives in an extra mesh sweep per Runge-Kutta stage, exchanges an extra
-halo of 34 values per stage, and gathered/scattered the 59 entries in every PDE term
+halo of 33 values per stage, and gathered/scattered the 58 entries in every PDE term
 evaluation (it does not anymore, the kernels take the primary and the secondary
 entries as two pointers). We did not profile it. SO stores fewer values per stage (25 instead of
-59 for the stage input, the right-hand-side estimates and the halo patch). A
+58 for the stage input, the right-hand-side estimates and the halo patch). A
 first, finer run (729 patches of 9^3 points) was killed by the operating system
 for the first-order solver (out of memory, 15 GB machine shared with other
 processes), while the second-order solver ran through with a resident set of
@@ -149,14 +152,20 @@ both solvers against the analytical lapse
 
 | scheme | grid | t | max abs. diff. SO vs. FO (25 unknowns) | max abs. diff. of the lapse | rel. L2 lapse error FO | rel. L2 lapse error SO | wall time FO | wall time SO |
 |---|---|---|---|---|---|---|---|---|
-| RK4FD4 | 27^3 | 0.102 | 1.3e-4 | 2.5e-6 | 1.1e-6 | 1.6e-6 | 4.8 s | 5.6 s |
-| RK4FD4 | 81^3 | 0.101 | 1.6e-6 | 3.1e-8 | 1.4e-8 | 2.2e-8 | 300 s | 377 s |
+| RK4FD4 | 27^3 | 0.102 | 1.4e-4 | 2.3e-6 | 1.1e-6 | 2.8e-7 | 4.8 s | 5.6 s |
+| RK4FD4 | 81^3 | 0.101 | 1.8e-6 | 2.8e-8 | 1.4e-8 | 7.8e-9 | 300 s | 377 s |
+
+The wall times were measured before the compact second derivatives. Before them, the SO
+solver had the lapse errors 1.6e-6 (27^3) and 2.2e-8 (81^3), and the largest differences
+1.3e-4 and 1.6e-6.
 
 **Reading the table.** The 27^3 row reproduces the numbers of the first table
-(the largest difference is the one of traceK). Refining the grid by a factor of three reduces the
-difference between the two solvers by a factor of about 80, and the error of each solver against the analytical lapse
-by about 80 (FO) and 75 (SO), i.e. \f$ 3^4 \f$: both formulations converge with fourth order, and the SO solver stays within a factor of
-1.5 of the first-order solver's error. On the finer grid, SO is about 25% slower than FO per run (about 15% on the 27^3 grid, where setup and plots matter more).
+(the largest difference is the one of Kex). Refining the grid by a factor of three reduces the
+difference between the two solvers by a factor of about 80, and the error of FO against the analytical lapse
+by about 80, i.e. \f$ 3^4 \f$. The SO error is smaller than the FO error on both grids. It shrinks by 36 only, as it is
+the sum of the FO error and the difference, whose leading terms partly cancel, more so on the coarse grid. Without the
+compact second derivatives, SO had 1.5 times the FO error and converged with a factor of 75. On the finer grid, SO is
+about 25% slower than FO per run (about 15% on the 27^3 grid, where setup and plots matter more).
 
 ### Finite Volumes
 
@@ -189,6 +198,7 @@ import time
 import numpy as np
 
 import peano4.api
+import peano4.api.taskgraph.compiler.Compilers
 import exahype2.api
 import exagrype.api
 
@@ -227,9 +237,9 @@ parser.add_argument(
 )
 parser.add_argument(
     "--compiler",
-    choices=["sequential", "fusion"],
+    choices=list(peano4.api.taskgraph.compiler.Compilers.COMPILERS),
     default="fusion",
-    help="Task graph compiler: one mesh traversal per task (sequential) or fused traversals (fusion)",
+    help="Task graph compiler: one mesh traversal per task (sequential), fused traversals (fusion), or the other compilers of peano4.api.taskgraph.compiler.Compilers",
 )
 parser.add_argument("--end-time", type=float, default=0.1, help="Simulation end time")
 parser.add_argument(
@@ -289,13 +299,16 @@ def build(scheme, formulation, cells):
         directory=directory,
         executable=executable,
     )
-    initial_condition = exagrype.api.initialvalues.gauge_wave()
     if formulation == "FO":
-        solver = exagrype.api.FOCCZ4Solver(name, initial_condition=initial_condition)
+        solver = exagrype.api.FOCCZ4Solver(name)
+        solver.add_pde_term(exagrype.api.initialvalues.gauge_wave())
         scheme_owner = solver
     else:
         # The pair of CCZ4 and reconstruction solver. The pair holds the scheme.
-        pair = exagrype.api.FOSOSolver(name, initial_condition=initial_condition)
+        pair = exagrype.api.FOSOSolver(
+            name,
+            initial_condition=exagrype.api.initialvalues.gauge_wave_evolved_variables(),
+        )
         solver = pair.ccz4
         scheme_owner = pair
     # The grid cells have to be strictly smaller than volume_size times the patch size
@@ -312,7 +325,12 @@ def build(scheme, formulation, cells):
                     rk_order=4 if scheme == "RK4FD4" else 1,
                     right_hand_side_kernel=Kernel.CentralDifferencesWithLopsidedAdvection,
                     advection_velocity=exagrype.api.FOCCZ4Solver.ADVECTION_VELOCITY,
-                    advected_quantities=solver.lopsided_advection_quantities(),
+                    advected_quantities=solver.advected_quantities(),
+                    # The second-order solver computes the pure second derivatives
+                    # with the compact stencil
+                    auxiliary_derivatives=(
+                        solver.auxiliary_derivatives() if formulation == "SO" else None
+                    ),
                 )
             )
             solver.grid_construction = exahype2.api.rkfd4.SetupSimulationOverRegularGrid(
@@ -341,11 +359,7 @@ def build(scheme, formulation, cells):
     else:
         project.add_solver(pair)
 
-    project.compiler = (
-        peano4.api.taskgraph.compiler.Sequential.translate
-        if arguments.compiler == "sequential"
-        else peano4.api.taskgraph.compiler.FuseSteps.translate
-    )
+    project.compiler = peano4.api.taskgraph.compiler.Compilers.COMPILERS[arguments.compiler]
     project.set_global_simulation_parameters(
         dimensions=3,
         offset=[0.0, 0.0, 0.0],
@@ -458,9 +472,9 @@ def compare_one(scheme, cells, verbose):
     """
     evolved = sum(exagrype.api.FOSOCCZ4Solver.Unknowns.values())
     try:
-        t, fo, x, keys_fo = snapshot(scheme, "FO", cells, 59)
+        t, fo, x, keys_fo = snapshot(scheme, "FO", cells, 58)
         _, so, _, keys_so = snapshot(scheme, "SO", cells, evolved)
-        _, initial, _, _ = snapshot(scheme, "FO", cells, 59, 0)
+        _, initial, _, _ = snapshot(scheme, "FO", cells, 58, 0)
     except (FileNotFoundError, IndexError):
         return None
     if fo is None or keys_fo != keys_so:
@@ -509,7 +523,7 @@ def compare_single(scheme, formulation, cells):
     evolved = sum(exagrype.api.FOSOCCZ4Solver.Unknowns.values())
     try:
         t, values, x, _ = snapshot(
-            scheme, formulation, cells, 59 if formulation == "FO" else evolved
+            scheme, formulation, cells, 58 if formulation == "FO" else evolved
         )
         with open(os.path.join(directory_of(scheme, formulation, cells), "wall-time.json")) as file:
             wall_time = json.load(file)["wall_time"]

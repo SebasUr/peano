@@ -13,7 +13,7 @@ Next to CCZ4, the compound hosts a compressible Euler solver
 (exagrype.api.euler.Euler), discretised with Finite Volumes and explicit Euler time
 stepping (exahype2.api.fv.RusanovWithExplicitEuler). Both solvers are configured
 right here, and both run on the same mesh with periodic boundary
-conditions. They are hosted by exagrype.api.CCZ4WithEuler_AdditiveCoupling,
+conditions. They are hosted by exagrype.api.euler.CCZ4WithEuler_OuterAdditiveCoupling,
 which copies the fields of each solver into auxiliary variables of the other
 one at the begin of each time step (piecewise linear interpolation between the
 two resolutions), and which synchronises the time step sizes at the end.
@@ -38,6 +38,7 @@ import argparse
 import os
 
 import peano4.api
+import peano4.api.taskgraph.compiler.Compilers
 import exahype2.api
 import exagrype.api
 
@@ -57,6 +58,12 @@ parser.add_argument(
     help="Edge length of one mesh cell (default: 1/3). The mesh is regular and "
     "refined by factors of three from the root cell, i.e. the value is rounded "
     "to 3^-k (k>=1).",
+)
+parser.add_argument(
+    "--compiler",
+    choices=list(peano4.api.taskgraph.compiler.Compilers.COMPILERS),
+    default="fusion",
+    help="Task graph compiler (default: fusion)",
 )
 parser.add_argument(
     "--patch-size",
@@ -104,22 +111,20 @@ project = exahype2.api.Project(
 ## The compound hosts CCZ4 and Euler. Only the compound is added to the mesh.
 ## It couples the solvers at the begin and the end of each time step, i.e. each
 ## solver brings the numerical scheme of its choice.
-coupled = exagrype.api.CCZ4WithEuler_AdditiveCoupling()
+coupled = exagrype.api.euler.CCZ4WithEuler_OuterAdditiveCoupling()
 ccz4 = coupled.ccz4
 euler = coupled.euler
+ccz4.add_pde_term(exagrype.api.initialvalues.gauge_wave())
 
 ## CCZ4: fourth-order Finite Differences with RK4
 Kernel = exahype2.api.rkfd4.CentralDifferencesWithRungeKutta.RightHandSideKernel
-coupled.set_numerical_scheme(
+ccz4.numerical_scheme = exahype2.api.rkfd4.CentralDifferencesWithRungeKutta(
     ccz4,
-    exahype2.api.rkfd4.CentralDifferencesWithRungeKutta(
-        ccz4,
-        ccz4_patch_size,
-        rk_order=4,
-        right_hand_side_kernel=Kernel.CentralDifferencesWithLopsidedAdvection,
-        advection_velocity=exagrype.api.FOCCZ4Solver.ADVECTION_VELOCITY,
-        advected_quantities=ccz4.lopsided_advection_quantities(),
-    ),
+    ccz4_patch_size,
+    rk_order=4,
+    right_hand_side_kernel=Kernel.CentralDifferencesWithLopsidedAdvection,
+    advection_velocity=exagrype.api.FOCCZ4Solver.ADVECTION_VELOCITY,
+    advected_quantities=ccz4.advected_quantities(),
 )
 ccz4.grid_construction = exahype2.api.rkfd4.SetupSimulationOverRegularGrid(
     ccz4, volume_size=ccz4_volume_size
@@ -129,9 +134,7 @@ ccz4.plotter = exahype2.api.rkfd4.PlotAsVTKFile(
 )
 
 ## Euler: Finite Volumes with a Rusanov flux and explicit Euler time stepping
-coupled.set_numerical_scheme(
-    euler, exahype2.api.fv.RusanovWithExplicitEuler(euler, euler_patch_size)
-)
+euler.numerical_scheme = exahype2.api.fv.RusanovWithExplicitEuler(euler, euler_patch_size)
 euler.grid_construction = exahype2.api.fv.SetupSimulationOverRegularGrid(
     euler, volume_size=euler_volume_size
 )
@@ -141,7 +144,7 @@ euler.plotter = exahype2.api.fv.PlotAsVTKFile(
 
 project.add_solver(coupled)
 
-project.compiler = peano4.api.taskgraph.compiler.FuseSteps.translate
+project.compiler = peano4.api.taskgraph.compiler.Compilers.COMPILERS[args.compiler]
 
 project.set_global_simulation_parameters(
     dimensions=3,

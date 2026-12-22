@@ -1136,7 +1136,7 @@ Patch overlap data
         self.max_eigenvalue_kernel_call = self.__construct_kernel_call(Target.Serial, False, self.max_eigenvalue_kernel_function_name)
         self.__create_time_step_functions(peano_project.directory)
         
-        reconstruction_task           = peano4.api.taskgraph.Task(name=f"{self._solver.name}_Reconstruct", entity=peano4.api.taskgraph.Task.GridEntity.CELL)
+        reconstruction_task           = peano4.api.taskgraph.Task(name=f"{self._solver.name}_{self.RECONSTRUCTION_TASK_NAME}", entity=peano4.api.taskgraph.Task.GridEntity.CELL)
         update_cell_task              = peano4.api.taskgraph.Task(name=f"{self._solver.name}_Update cell", entity=peano4.api.taskgraph.Task.GridEntity.CELL)
         update_cell_shell_task        = peano4.api.taskgraph.Task(name=f"{self._solver.name}_Update cell shell", entity=peano4.api.taskgraph.Task.GridEntity.CELL)
         insert_patch_interior_task    = peano4.api.taskgraph.Task(name=f"{self._solver.name}_Insert patch interior", entity=peano4.api.taskgraph.Task.GridEntity.CELL, may_spawn_background_tasks=False)
@@ -1387,9 +1387,9 @@ Patch overlap data
             self._solver.numerical_scheme.wrap_task_graph_in_load_balancing_and_amr_tasks(time_step)
 
         if peano4.api.Logger().is_visualisation:
-            time_step.visualise(title="Time stepping task graph for {}{}".format(self._solver.name, self._solver.task_graph_title_suffix))
+            time_step.visualise(title="Time stepping task graph for {}".format(self._solver.name))
         if peano4.api.Logger().is_text:
-            time_step.log_as_text(title="Time stepping task graph for {}{}".format(self._solver.name, self._solver.task_graph_title_suffix))
+            time_step.log_as_text(title="Time stepping task graph for {}".format(self._solver.name))
 
     def __create_time_step_functions(self, output_directory):
         """!
@@ -1420,6 +1420,32 @@ Patch overlap data
             dslhype.SyntaxTree.Argument("volumetricSource", dslhype.SyntaxTree.TCustom("const ::exahype2::fv::rusanov::VolumetricSourceFunctor&"), "(!llvm.ptr, !llvm.ptr, f64, !llvm.ptr) -> ()"),
             dslhype.SyntaxTree.Argument("maxEigenvalue", dslhype.SyntaxTree.TCustom("const ::exahype2::fv::rusanov::MaxEigenvalueFunctor&"), "(!llvm.ptr, !llvm.ptr, !llvm.ptr, f64, f64, i32, !llvm.ptr) -> ()")
         ]
+
+        required_includes = """
+#include "exahype2/Solver.h"
+#include "exahype2/CellData.h"
+#include "exahype2/VolumeIndex.h"
+#include "exahype2/fv/PatchUtils.h"
+#include "exahype2/fv/rusanov/Functors.h"
+#include "peano4/utils/Loop.h"
+#include "tarch/timing/Measurement.h"
+#include "tarch/timing/Watch.h"
+"""
+        # The translator appends to the kernel files. We therefore (re-)create
+        # them here with the required preamble, which also drops any stale
+        # content from previous runs.
+        kernels_directory = os.path.join(output_directory, "kernels")
+        os.makedirs(kernels_directory, exist_ok=True)
+        kernel_file_names = [
+            f"{self._solver.name}_rusanov{d}d{suffix}"
+            for d in (2, 3)
+            for suffix in ("", "_patch_interior", "_shell")
+        ]
+        for name in kernel_file_names:
+            with open(os.path.join(kernels_directory, f"{name}.h"), "w") as file:
+                file.write(f"#pragma once\n{required_includes}\n")
+            with open(os.path.join(kernels_directory, f"{name}.cpph"), "w") as file:
+                file.write(f"#include \"{name}.h\"\n")
 
         time_step_dsl_function_2d = exahype2.api.fv.timeStepWithRusanov2D
         time_step_dsl_function_3d = exahype2.api.fv.timeStepWithRusanov3D
@@ -1480,6 +1506,10 @@ Patch overlap data
                 function_name=self.kernel_function_name + function_suffix,
                 output_directory=output_directory,
             )
+        for name in kernel_file_names:
+            with open(os.path.join(kernels_directory, f"{name}.h"), "a") as file:
+                file.write(f"#include \"{name}.cpph\"\n")
+
         file = open(os.path.join(output_directory, "kernels", f"{self._solver.name}_rusanov.h"), "w")
         file.write(f"""#if Dimensions == 2
     #include "{self._solver.name}_rusanov2d.h"

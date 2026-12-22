@@ -7,7 +7,9 @@ endif
 
 ExaHyPE2Sources = \
   CellAccess.cpp \
+  CellDataMLIR.cpp \
   CheckpointReader.cpp \
+  KernelBenchmark.cpp \
   LoadBalancingConfiguration.cpp \
   PlotFilter.cpp \
   RefinementControl.cpp \
@@ -37,6 +39,7 @@ ExaHyPE2Sources = \
   enumerator/AoSoALexicographicEnumerator.cpp \
   enumerator/FaceAoSLexicographicEnumerator.cpp \
   fd/PatchUtils.cpp \
+  fd/CentralAdvection.cpp \
   fd/LopsidedAdvection.cpp \
   fd/LoopBody.cpp \
   fv/BoundaryConditions.cpp \

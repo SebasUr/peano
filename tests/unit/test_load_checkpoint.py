@@ -47,9 +47,10 @@ def test_setup_refines_consolidates_and_loads(tmp_path, scheme, halo):
     assert [task.name for task in graph.tasks] == [
         "Probe_Refine mesh from checkpoint",
         "Probe_Consolidate mesh",
+        "Probe_Consolidate load balancing",
         "Probe_Load checkpoint",
     ]
-    refine, _, load = graph.tasks
+    refine, _, _, load = graph.tasks
     assert refine.has_to_repeat is not None
     events = refine.action_sets[0].get_body_of_createGridControlEventsForNextTraversal()
     assert (
@@ -103,3 +104,30 @@ def test_restore_moves_plotters_on(tmp_path):
         "finishPlotAsVTKFile();"
     )
     assert "finishWriteCheckpoint();" in definition
+
+
+def test_restore_runs_the_statements_of_the_plotters(tmp_path):
+    class PlotterWithState(exahype2.api.Solver.Plotter):
+        def construct_output(self, exahype2_project, peano_project, plot):
+            pass
+
+        def create_restore_from_checkpoint(self):
+            return "  restoreMyState(metaData);\n"
+
+    solver, package = _solver("fd4")
+    solver.add_plotter(package.PlotAsVTKFile(solver))
+    solver.add_plotter(PlotterWithState(solver, "WithState"))
+    solver.grid_construction = package.LoadCheckpoint(solver)
+    _setup_graph(solver, tmp_path)
+    (definition,) = [
+        generator("probe::AbstractProbe")
+        for declaration, generator in solver._abstract_solver_methods
+        if declaration.startswith("void fromCheckpointMetaData")
+    ]
+    # After the solver's own state, before any plotter moves on
+    assert (
+        definition.index("::exahype2::Solver::fromCheckpointMetaData(metaData);")
+        < definition.index("restoreMyState(metaData);")
+        < definition.index("finishPlotAsVTKFile();")
+    )
+    assert definition.count("restoreMyState") == 1

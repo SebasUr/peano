@@ -74,21 +74,25 @@ class CPPPrinter(Printer):
         size_print = memory_allocation.allocation_size.print(self)
 
         if isinstance(memory_allocation.lhs, Variable):
-            return f"""{self.get_indent(indent_level)}{type_print}* {lhs_print} = new {type_print}[{size_print}];"""
+            return f"""{self.get_indent(indent_level)}{type_print}* {lhs_print} = ::tarch::allocateMemory<{type_print}>({size_print}, ::tarch::MemoryLocation::Heap, ::tarch::accelerator::Device::HostDevice, ::tarch::memory::AllocationMode::Recycle);"""
         else:
             # lhs is either a variable or a subscript, only variables require a type specifier
-            return f"""{self.get_indent(indent_level)}{lhs_print} = new {type_print}[{size_print}];"""
+            return f"""{self.get_indent(indent_level)}{lhs_print} = ::tarch::allocateMemory<{type_print}>({size_print}, ::tarch::MemoryLocation::Heap, ::tarch::accelerator::Device::HostDevice, ::tarch::memory::AllocationMode::Recycle);"""
 
     def print_memory_deallocation(self, memory_deallocation: MemoryDeallocation, indent_level: int = 0) -> str:
         lhs_print = memory_deallocation.lhs.print(self)
-        return f"""{self.get_indent(indent_level)}delete[] {lhs_print};"""
+        return f"""{self.get_indent(indent_level)}::tarch::freeMemory({lhs_print}, ::tarch::MemoryLocation::Heap, ::tarch::accelerator::Device::HostDevice, ::tarch::memory::AllocationMode::Recycle);"""
 
-    def print_function_call(self, function_call: FunctionCall, indent_level: int = 0):
+    def print_function_call_statement(self, function_call: FunctionCallStatement, indent_level: int = 0):
         argument_prints = [argument.print(self) for argument in function_call.arguments]
         if function_call.stateless:
             return f"""{self.get_indent(indent_level)}Solver::{function_call.name.id}({", ".join(argument_prints)}, Solver::Offloadable::Yes);"""
         else:
             return f"""{self.get_indent(indent_level)}{function_call.name.id}({", ".join(argument_prints)});"""
+         
+    def print_function_call_expression(self, function_call: FunctionCallExpression, indent_level: int = 0):
+        argument_prints = [argument.print(self) for argument in function_call.arguments]
+        return f"""{self.get_indent(indent_level)}{function_call.name.id}({", ".join(argument_prints)})"""
          
     def print_for(self, for_loop: For, indent_level: int = 0) -> str:
         index_print = for_loop.iteration_variable.print(self)
@@ -120,8 +124,8 @@ class CPPPrinter(Printer):
     def print_data_block_construction_from_external(self, data_block_construction_from_external: DataBlockConstructionFromExternal, indent_level: int = 0) -> str:
         type_print = data_block_construction_from_external.lhs.get_type().print(self)
         lhs_print = data_block_construction_from_external.lhs.print(self)
-        assert(isinstance(data_block_construction_from_external.rhs.value, External))
-        rhs_print = data_block_construction_from_external.rhs.value.reference
+        assert(isinstance(data_block_construction_from_external.rhs.value, (External, Subscript)))
+        rhs_print = data_block_construction_from_external.rhs.value.print(self)
 
         return f"""{self.get_indent(indent_level)}{type_print} {lhs_print} = {rhs_print};"""
 
@@ -153,14 +157,14 @@ class CPPPrinter(Printer):
             return f"""{self.get_indent(indent_level)}{integer.value}"""
         else:
             assert(isinstance(integer.value, External))
-            return f"""{self.get_indent(indent_level)}{integer.value.reference}"""
+            return f"""{self.get_indent(indent_level)}{integer.value.name.id}"""
 
     def print_index(self, index: Index, indent_level: int = 0) -> str:
         if isinstance(index.value, int):
             return f"""{self.get_indent(indent_level)}{index.value}"""
         else:
             assert(isinstance(index.value, External))
-            return f"""{self.get_indent(indent_level)}{index.value.reference}"""
+            return f"""{self.get_indent(indent_level)}{index.value.name.id}"""
 
     def print_float(self, float_val: Float, indent_level: int = 0) -> str:
         if isinstance(float_val.value, float):
@@ -171,7 +175,11 @@ class CPPPrinter(Printer):
 
     def print_subscript(self, subscript: Subscript, indent_level: int = 0) -> str:
         base_print = subscript.base.print(self)
-        index_prints = [index.print(self) for index in subscript.indices]
+        if subscript.flatten and len(subscript.indices) == 2:
+            index_prints = [subscript.flattened_index.print(self)]
+        else:
+            index_prints = [index.print(self) for index in subscript.indices]
+        
         if subscript.get_address:
             return f"""{self.get_indent(indent_level)}&{base_print}[{"][".join(index_prints)}]"""
         else:
@@ -200,6 +208,10 @@ class CPPPrinter(Printer):
         element_print = element_index.element.print(self)
         index_print = element_index.index.print(self)
         return f"""{self.get_indent(indent_level)}{element_print}({index_print})"""
+
+    def print_vector(self, vector: Vector, indent_level: int = 0):
+        value_print = ", ".join([value.print(self) for value in vector.values])
+        return f"""{self.get_indent(indent_level)}tarch::la::Vector<{len(vector.values)}, {vector.base_type.print(self)}>{{{value_print}}}"""
     
     #################################
     # Type Prints
