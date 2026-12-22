@@ -28,6 +28,9 @@ class Graph:
         Every task of the other graph that depends on nothing within the other
         graph (its sources) additionally depends on every task of this graph
         that no other task of this graph depends on (its sinks, @ref sink_tasks()).
+        If a sink is a global task, the sources of the other graph depend on it,
+        and the task compiler does not fuse them into its mesh sweep
+        (@ref peano4.api.taskgraph.Task.Task.GridEntity).
         All tasks of both graphs are kept, with their own dependencies, and
         none is dropped or merged, even if the two graphs do the same work in
         parts. Removing such redundancy is up to the caller. The other graph
@@ -68,7 +71,7 @@ class Graph:
         hold is added only once.
 
         This is how a host that couples several solvers
-        (@ref exahype2.api.SolverHost) puts the task graphs side by side which
+        (@ref page_exahype_programmers_guide_coupling) puts the task graphs side by side which
         the solvers have built independently, before it wires them. Use
         append() to run one graph after the other.
 
@@ -202,6 +205,41 @@ class Graph:
                 pending += dependency.dependencies
         return False
 
+    def remove_redundant_edges(self) -> int:
+        """!
+
+        Remove dependencies which the remaining dependencies imply anyway
+
+        The routine searches for an edge A->C, i.e. C depends on A, while
+        there is already a chain of dependencies A->B1->B2->...->Bn->C with
+        n>=1. If this pattern arises, the routine removes A->C: Whoever runs
+        C after Bn, which runs after ... B1, which runs after A, runs C after A
+        anyway. The ordering of the tasks does not change, but the graph (and
+        its visualisation) gets simpler. The result is the transitive
+        reduction of the graph.
+
+        Only tasks of this graph are analysed, but chains may run through
+        tasks that are not part of the graph.
+
+        @return int
+          Number of edges removed
+        """
+        removed = 0
+        for task in self.tasks:
+            ## An edge A->C is redundant if another direct dependency B of C
+            ## depends on A, directly or indirectly
+            kept = [
+                dependency
+                for dependency in task.dependencies
+                if not any(
+                    other is not dependency and Graph._depends_on(other, dependency)
+                    for other in task.dependencies
+                )
+            ]
+            removed += len(task.dependencies) - len(kept)
+            task.dependencies = kept
+        return removed
+
     def ordered_tasks(self) -> List[Task]:
         """!
 
@@ -223,12 +261,13 @@ class Graph:
         graphs here are small) rather than caching it, so adding further
         tasks/dependencies after an earlier call is always reflected.
 
-        Tasks of the kind GLOBAL_START_OF_STEP come first and tasks of the
-        kind GLOBAL_END_OF_STEP come last (@ref peano4.api.taskgraph.Task.Task.GridEntity).
-        This keeps the order topological, as the former may not depend on
-        other tasks and no task but another end-of-step task may depend on
-        the latter. Within each of the three parts, the order is the one of
-        the traversal.
+        Tasks of the kind GLOBAL_START_OF_STEP come first, as they may not
+        depend on other tasks. Tasks of the kind GLOBAL_END_OF_STEP come last
+        (@ref peano4.api.taskgraph.Task.Task.GridEntity), with one exception:
+        If another task depends on them (@ref anchored_end_of_step_tasks()), they
+        end the traversal of their last dependency and keep their place
+        among the other tasks. Within each of the three parts, the order is
+        the one of the traversal.
 
         """
         order: List[Task] = []
@@ -244,15 +283,56 @@ class Graph:
         for task in self.tasks:
             visit(task)
         Entity = Task.GridEntity
+        trailing = [
+            task
+            for task in order
+            if task.entity == Entity.GLOBAL_END_OF_STEP
+            and task not in self.anchored_end_of_step_tasks()
+        ]
         return (
             [task for task in order if task.entity == Entity.GLOBAL_START_OF_STEP]
             + [
                 task
                 for task in order
-                if task.entity not in (Entity.GLOBAL_START_OF_STEP, Entity.GLOBAL_END_OF_STEP)
+                if task.entity != Entity.GLOBAL_START_OF_STEP and task not in trailing
             ]
-            + [task for task in order if task.entity == Entity.GLOBAL_END_OF_STEP]
+            + trailing
         )
+
+    def anchored_end_of_step_tasks(self) -> List[Task]:
+        """!
+
+        End-of-step tasks which do not run at the very end of the step
+
+        A GLOBAL_END_OF_STEP task runs last in the last traversal. If another
+        task depends on it, this cannot hold: The task has to finish its
+        traversal first, and the dependent task then runs in a later one.
+        Such a task thus ends the traversal of its last dependency instead
+        (@ref peano4.api.taskgraph.compiler.FuseSteps.translate()). The same
+        holds for each end-of-step task which such a task depends on in turn.
+
+        @return List[Task]
+          The tasks in the order in which they have been added to the graph.
+
+        """
+        end_tasks = [
+            task for task in self.tasks if task.entity == Task.GridEntity.GLOBAL_END_OF_STEP
+        ]
+        anchored = {
+            end
+            for end in end_tasks
+            if any(end in task.dependencies for task in self.tasks if task not in end_tasks)
+        }
+        changed = True
+        while changed:
+            changed = False
+            for end in end_tasks:
+                if end not in anchored and any(
+                    end in other.dependencies for other in anchored
+                ):
+                    anchored.add(end)
+                    changed = True
+        return [end for end in end_tasks if end in anchored]
 
     def log_as_text(self, title: str = "Task graph"):
         """!
@@ -293,7 +373,7 @@ class Graph:
 
         lines = [f"Task graph '{title}':"]
         for task in ordered_tasks:
-            lines.append(f"- {task.name} «{task.entity.name.lower()}»")
+            lines.append(f"- {task.name} «{task.entity.label.lower()}»")
             if task.dependencies:
                 lines.append(
                     "    depends on: " + ", ".join(dependency.name for dependency in task.dependencies)
@@ -553,7 +633,7 @@ class Graph:
                 ha="center", va="center", zorder=3, fontsize=7.5, fontweight="bold",
             )
             axes.annotate(
-                f"«{task.entity.name.lower()}»",
+                f"«{task.entity.label.lower()}»",
                 (x, header_center_y - 0.13),
                 ha="center", va="center", zorder=3, fontsize=6, style="italic", color="dimgray",
             )
@@ -674,13 +754,13 @@ class Graph:
         title_height = TOP_CHROME - LEGEND_HEIGHT
         figure.suptitle(title, y=1.0 - 0.5 * title_height / figure_height, fontsize=10)
 
-        used_entities = [entity for entity in Task.GridEntity if any(task.entity == entity for task in self.tasks)]
+        used_entities = list(dict.fromkeys(task.entity for task in self.tasks))
         legend_handles = [
             Line2D(
                 [0], [0],
                 marker="o", linestyle="none", markersize=6,
                 markerfacecolor=entity_colour.get(entity, "tab:gray"), markeredgecolor="none",
-                label=f"«{entity.name.lower()}»",
+                label=f"«{entity.label.lower()}»",
             )
             for entity in used_entities
         ]

@@ -10,6 +10,7 @@ import peano4.api
 import peano4.api.toolbox
 
 from .PDETerm import PDETerm
+from .KernelVariants import KernelConfiguration, KernelFusion
 
 VariableSpecification = Union[int, Dict[str, int]]
 
@@ -66,11 +67,21 @@ class Solver(abc.ABC):
 
         """
 
-        ## Name of the last task of each time step without the solver's name
-        ## as prefix, i.e. the task is called {SolverName}_ followed by this
-        ## string. It evaluates the adaptivity criterion and re-enables and
-        ## informs the load balancing.
-        DYNAMIC_MESH_REFINEMENT_TASK_NAME = "Dynamic mesh refinement and load balancing"
+        ## Names of the tasks which embed a time step into the load balancing
+        ## and AMR, without the solver's name as prefix, i.e. the tasks are
+        ## called {SolverName}_ followed by the string.
+        ## The refinement task is a cell task: It evaluates the adaptivity
+        ## criterion. The tasks that enable and disable the load balancing are
+        ## global tasks, as they act in the begin and end of the step.
+        DYNAMIC_MESH_REFINEMENT_TASK_NAME = "Dynamic mesh refinement"
+        DISABLE_LOAD_BALANCING_TASK_NAME = "Disable load balancing"
+        ENABLE_LOAD_BALANCING_TASK_NAME = "Enable load balancing"
+
+        ## Name of the task that reconstructs the solution's patch with its
+        ## halo from the cell and the faces, without the solver's name as
+        ## prefix. Schemes with several stages append " stage k". Coupled
+        ## solvers (exagrype.api.FOSOSolver) look the task up by this name.
+        RECONSTRUCTION_TASK_NAME = "Reconstruct"
 
         def __init__(self, solver: "Solver"):
             """!
@@ -112,23 +123,27 @@ class Solver(abc.ABC):
 
             The routine adds two tasks to time_step:
 
-            - {SolverName}_Disable load balancing: switches the load
-              balancing off throughout the time step. All tasks of the graph
-              that do not depend on anything else wait for it.
-            - {SolverName}_Dynamic mesh refinement and load balancing
-              (DYNAMIC_MESH_REFINEMENT_TASK_NAME): evaluates the adaptivity
-              criterion if the solver has one, i.e. it collects the refine and
-              erase requests for the mesh adaptation phase, and then
-              switches the load balancing on again and informs it that the
-              time step has finished. It waits for all tasks of the graph that
-              nothing else waits for. Global tasks do not count, as nothing
-              may depend on a GLOBAL_END_OF_STEP task.
+            - {SolverName}_Disable load balancing
+              (DISABLE_LOAD_BALANCING_TASK_NAME), a GLOBAL_START_OF_STEP task:
+              switches the load balancing off throughout the time step. All
+              tasks of the graph that do not depend on anything else wait for it.
+            - {SolverName}_Dynamic mesh refinement
+              (DYNAMIC_MESH_REFINEMENT_TASK_NAME), a cell task: evaluates the
+              adaptivity criterion if the solver has one, i.e. it collects the
+              refine and erase requests for the mesh adaptation phase.
+              It waits for all tasks of the graph that
+              nothing else waits for. Global tasks do not count: The
+              task runs last in the step, so no other task may wait for it.
+            - {SolverName}_Enable load balancing
+              (ENABLE_LOAD_BALANCING_TASK_NAME), a GLOBAL_END_OF_STEP task which
+              depends on the refinement: switches the load balancing on again
+              and informs it that the time step has finished.
 
             The tasks pick up whatever is in time_step when the routine is
             called. Consequently, construct_output() calls it last if its flag
             add_global_tasks is set, i.e. after all tasks of the scheme have
-            been added. A host that merges the graphs of several solvers
-            (@ref exahype2.api.SolverHost) calls it on the merged graph
+            been added. A coupling that merges the graphs of several solvers
+            (@ref page_exahype_programmers_guide_coupling) calls it on the merged graph
             instead.
 
             Schemes that do not own a mesh override the routine with an empty
@@ -167,7 +182,9 @@ class Solver(abc.ABC):
             ]
 
             disable_task = peano4.api.taskgraph.Task(
-                name=f"{solver.name}_Disable load balancing", entity=Entity.CELL
+                name=f"{solver.name}_{self.DISABLE_LOAD_BALANCING_TASK_NAME}",
+                entity=Entity.GLOBAL_START_OF_STEP,
+                may_spawn_background_tasks=False,
             )
             disable_task.add_action_set(
                 toolbox.loadbalancing.api.actionsets.ToggleLoadBalancing(
@@ -178,12 +195,6 @@ class Solver(abc.ABC):
                 source.add_dependency(disable_task)
             time_step.add_task(disable_task)
 
-            refinement_task = peano4.api.taskgraph.Task(
-                name=f"{solver.name}_{self.DYNAMIC_MESH_REFINEMENT_TASK_NAME}",
-                entity=Entity.CELL,
-                may_spawn_background_tasks=False,
-            )
-            refinement_task.use_cell(solver._patch, Access.READ_AND_WRITE)
             dynamic_mesh_refinement = create_dynamic_mesh_refinement_action_set(
                 solver,
                 self.patch_size,
@@ -191,16 +202,32 @@ class Solver(abc.ABC):
                 min_volume_size=self.min_volume_size,
                 max_volume_size=self.max_volume_size,
             )
+            # The criterion may run in background tasks: it adds its commands thread-safely
+            refinement_task = peano4.api.taskgraph.Task(
+                name=f"{solver.name}_{self.DYNAMIC_MESH_REFINEMENT_TASK_NAME}",
+                entity=Entity.CELL
+                if dynamic_mesh_refinement is not None
+                else Entity.GLOBAL,
+            )
             if dynamic_mesh_refinement is not None:
+                refinement_task.use_cell(solver._patch, Access.READ_AND_WRITE)
                 refinement_task.add_action_set(dynamic_mesh_refinement)
-            refinement_task.add_action_set(
+            for sink in sinks:
+                refinement_task.add_dependency(sink)
+            time_step.add_task(refinement_task)
+
+            enable_task = peano4.api.taskgraph.Task(
+                name=f"{solver.name}_{self.ENABLE_LOAD_BALANCING_TASK_NAME}",
+                entity=Entity.GLOBAL_END_OF_STEP,
+                may_spawn_background_tasks=False,
+            )
+            enable_task.add_action_set(
                 toolbox.loadbalancing.api.actionsets.LoadBalancing(
                     enable_load_balancing=True
                 )
             )
-            for sink in sinks:
-                refinement_task.add_dependency(sink)
-            time_step.add_task(refinement_task)
+            enable_task.add_dependency(refinement_task)
+            time_step.add_task(enable_task)
 
         def create_default_mesh_adaptation(self) -> "Solver.MeshAdaptation":
             """!
@@ -218,21 +245,22 @@ class Solver(abc.ABC):
         class NumericalSchemeGenerator(abc.ABC):
             """!
             Specify which versions of a numerical scheme should be generated here.
-            Each configuration specifies the target architecture and whether the variant 
+            Each configuration specifies the target architecture and whether the variant
             is stateless.
-            The multiple configurations can generate multiple verisons of a function for 
-            the purpose of microbenchmarking, but a kernel call is only generated for one 
+            The multiple configurations can generate multiple verisons of a function for
+            the purpose of microbenchmarking, but a kernel call is only generated for one
             at a time.
             """
-            def __init__(self, solver: Solver, configurations: list[tuple[Target, bool]]):
+
+            def __init__(
+                self, solver: Solver, configurations: KernelConfiguration
+            ):
                 self._solver = solver
                 self._configurations = configurations
-
-            def reset_configurations(self, target: Target, stateless: bool):
-                self._configurations.clear()
-            
-            def add_configuration(self, target: Target, stateless: bool):
-                self._configurations.append((target, stateless))
+                if KernelFusion.On not in self._configurations:
+                    self._configurations[KernelFusion.On] = []
+                if KernelFusion.Off not in self._configurations:
+                    self._configurations[KernelFusion.Off] = []
 
             def construct_output(
                 self, exahype2_project, peano_project, time_step, add_global_tasks=True
@@ -246,6 +274,14 @@ class Solver(abc.ABC):
         Abstract - concrete solvers have to provide a subclass that
         implements construct_output().
 
+        """
+
+        PROJECT_ON_FACES_TASK_NAME = "Project on faces"
+        """!
+        Name, without solver prefix, of the setup task which projects the
+        initial condition of a solver onto the faces. Whoever needs the
+        halos of the initial condition hooks in behind it
+        (@ref exagrype.api.FOSOSolver).
         """
 
         def __init__(self, solver: "Solver"):
@@ -335,6 +371,39 @@ class Solver(abc.ABC):
               The task graph of the surrounding exahype2_project's plotting
               phase, so the plotter can add its own tasks into it.
             """
+
+        def create_restore_from_checkpoint(self) -> str:
+            """!
+
+            C++ statements which restore the plotter's own state when the
+            simulation continues from a checkpoint
+
+            They become part of the solver's fromCheckpointMetaData()
+            (@ref exahype2.api.Solver.Solver._add_checkpoint_meta_data_to_solver()),
+            after the solver has restored its time stamps and attributes and
+            before the plotter moves on to its next output, on all ranks. The
+            meta data of the checkpoint are in the std::string metaData.
+            Plotters without state of their own, e.g. those which write VTK
+            files, return an empty string.
+
+            """
+            return ""
+
+        def create_finish_after_restore(self) -> str:
+            """!
+
+            C++ statements which move the plotter on to its next output when
+            the simulation continues from a checkpoint
+
+            They follow the statements of
+            @ref exahype2.api.Solver.Solver.Plotter.create_restore_from_checkpoint()
+            of all plotters in the solver's fromCheckpointMetaData()
+            (@ref exahype2.api.Solver.Solver._add_checkpoint_meta_data_to_solver()).
+            The default calls finish<Name>(). A plotter which can stay active
+            after its plot phase overrides it.
+
+            """
+            return "  finish" + self.name + "();\n"
 
         def output_file_prefix(self) -> str:
             """!
@@ -566,6 +635,7 @@ class Solver(abc.ABC):
         # add_abstract_solver_method().
         self._abstract_solver_attributes: List[str] = []
         self._abstract_solver_methods: List[Tuple[str, Callable[[str], str]]] = []
+        self._abstract_solver_header_includes: List[str] = []
 
         # Deferred/local imports: these classes all subclass either one of
         # the Solver.* nested classes above or a class from a sibling
@@ -655,51 +725,6 @@ class Solver(abc.ABC):
         Unique solver name. Feeds into all generated class and instance names.
         """
         return self._name
-
-    @property
-    def task_graph_title_suffix(self) -> str:
-        """!
-        Appended to the solver name in the title of the solver's task graphs.
-        Empty by default. Solvers which are one part of a host
-        (exahype2.api.SolverHost) use it to say which part they are.
-        """
-        return ""
-
-    def create_task_graph(
-        self, exahype2_project, peano_project, stage: int, number_of_stages: int
-    ):
-        """!
-
-        Return the tasks of this solver for one stage of its host's time stepping
-
-        A solver which is hosted (@ref exahype2.api.SolverHost) has no numerical
-        scheme of its own. Instead, the host's scheme asks it for its task graph
-        once per stage of the Runge-Kutta scheme (once if there is no stage), and
-        composes the graphs it receives: The graphs are returned as they are, i.e.
-        without any dependency on tasks of other solvers. The host adds those
-        through dependencies. Solvers which are not hosted do not implement
-        the routine.
-
-        @param exahype2_project: exahype2.api.Project
-          The project that hosts the solvers.
-
-        @param peano_project: peano4.api.Project
-          The Peano project that the exahype2 project assembles. The solver
-          adds the data it needs to it.
-
-        @param stage: int
-          Stage for which the graph is built, starting with 0.
-
-        @param number_of_stages: int
-          Number of stages of the host's time stepping scheme.
-
-        @return peano4.api.taskgraph.Graph
-          Fresh graph with tasks that belong to this stage only.
-
-        """
-        raise NotImplementedError(
-            f"Solver {self._name} cannot be hosted, as it does not provide a task graph"
-        )
 
     @property
     def numerical_scheme(self) -> "Solver.NumericalScheme":
@@ -797,12 +822,12 @@ class Solver(abc.ABC):
 
     @property
     def auxiliary_variables(self) -> List["AuxiliaryVariables"]:
-        """! All sets of auxiliary variables in the order they have been attached """
+        """! All sets of auxiliary variables in the order they have been attached"""
         return list(self._auxiliary_variables)
 
     @property
     def number_of_auxiliary_variables(self) -> int:
-        """! Total number of entries of all sets of auxiliary variables """
+        """! Total number of entries of all sets of auxiliary variables"""
         return sum(auxiliary.size for auxiliary in self._auxiliary_variables)
 
     def auxiliary_variable_offset(self, auxiliary: "AuxiliaryVariables") -> int:
@@ -826,7 +851,7 @@ class Solver(abc.ABC):
         Any number of sets can be attached. They have to be attached before
         the code is generated. Each set is held by its own cell data object.
         The first solver which a set is attached to owns it and initialises
-        it. Further solvers can attach the same set object and thereby share
+        it (@ref exahype2.api.InitAuxiliaryVariablesPointWisely). Further solvers can attach the same set object and thereby share
         the data. @ref exahype2.api.AuxiliaryVariables explains the impact
         on the C++ signatures.
 
@@ -848,16 +873,16 @@ class Solver(abc.ABC):
                 f"Solver {self._name} has other auxiliary variables of name {auxiliary.name} already"
             )
         if auxiliary.argument_name == auxiliary.name:
-            raise ValueError(f"Auxiliary variables {auxiliary.name} are not distinguishable from their argument")
+            raise ValueError(
+                f"Auxiliary variables {auxiliary.name} are not distinguishable from their argument"
+            )
         if auxiliary.owner is None:
             auxiliary._owner = self
         self._auxiliary_variables.append(auxiliary)
 
     def signature_of(self, term: PDETerm) -> str:
-        """! The signature of a PDE term including the pointers to the auxiliary variables """
-        from .AuxiliaryVariables import extend_signature
-
-        return extend_signature(term.SIGNATURE, self)
+        """! The signature of a PDE term, including the pointers to the auxiliary variables if the term receives them"""
+        return term.generator_for(self).signature
 
     @property
     def user_solver_includes(self) -> str:
@@ -1016,6 +1041,21 @@ class Solver(abc.ABC):
         """
         self._abstract_solver_attributes.append(declaration)
 
+    def add_abstract_solver_header_include(self, header: str):
+        """!
+
+        Include header (e.g. "exagrype/ccz4/Kernels.h") in the generated
+        header Abstract<SolverName>.h. The includes of
+        add_user_solver_includes() go into the implementation file only, which
+        does not suffice if an attribute of add_abstract_solver_attribute() is
+        of a type declared in header, such as the constant of an enumeration.
+        Each header is included once, even if the project is generated
+        several times.
+
+        """
+        if header not in self._abstract_solver_header_includes:
+            self._abstract_solver_header_includes.append(header)
+
     def add_abstract_solver_method(
         self, declaration: str, definition_generator: Callable[[str], str]
     ):
@@ -1091,8 +1131,12 @@ class Solver(abc.ABC):
         int are written, with their name without leading underscore as key.
 
         The counterpart override of exahype2::Solver::fromCheckpointMetaData()
-        restores these attributes. Afterwards, it calls finish<Name>() of
-        all plotters: A plotter which has written output at the time of the
+        restores these attributes and runs the statements of the plotters
+        which have state of their own
+        (@ref exahype2.api.Solver.Solver.Plotter.create_restore_from_checkpoint()).
+        Afterwards, it calls finish<Name>() of all plotters
+        (@ref exahype2.api.Solver.Solver.Plotter.create_finish_after_restore()):
+        A plotter which has written output at the time of the
         checkpoint has done so before it has moved on to its next output, as
         it only moves on at the end of the plot phase
         (@ref exahype2.api.Solver.Solver.Plotter). The checkpoint hence holds
@@ -1155,7 +1199,9 @@ class Solver(abc.ABC):
                     "  }\n"
                 )
             for plotter in self._plotters:
-                result += "  finish" + plotter.name + "();\n"
+                result += plotter.create_restore_from_checkpoint()
+            for plotter in self._plotters:
+                result += plotter.create_finish_after_restore()
             return result + "}\n"
 
         self.add_abstract_solver_method(declaration, to_definition)

@@ -63,6 +63,7 @@ int main(int argc, char** argv);
 #include "peano4/peano.h"
 #include "exahype2/Simulation.h"
 #include "exahype2/CellData.h"
+#include "exahype2/KernelBenchmark.h"
 #include "tarch/NonCriticalAssertions.h"
 #include "tarch/accelerator/accelerator.h"
 #include "tarch/accelerator/Device.h"
@@ -74,6 +75,7 @@ int main(int argc, char** argv);
 #include "tarch/logging/LogFilterFileReader.h"
 #include "tarch/timing/Measurement.h"
 #include "tarch/timing/Watch.h"
+#include "kernels/{{SOLVER_NAME}}_initialConditions.h"
 {{ADDITIONAL_INCLUDES}}
 
 {% if SUBDIRECTORIES -%}
@@ -101,10 +103,6 @@ int main(int argc, char** argv);
 using namespace {{NAMESPACE | join("::")}};
 tarch::logging::Log _log( "{{NAMESPACE | join("::")}}" );
 ::tarch::timing::Measurement         timingComputeKernel;
-::tarch::multicore::BooleanSemaphore validateOutcomeSemaphore;
-
-double   validMaxEigenvalue = 0.0;
-double*  validOutcome       = nullptr;
 
 constexpr double TimeStamp    = 0.5;
 constexpr double TimeStepSize = 1e-6;
@@ -136,108 +134,25 @@ constexpr int NumberOfFiniteVolumesPerPatch
   ;
   
 /**
- * Set input data according to the initial conditions provided for the solver
+ * Reference outcome all kernels are compared against (if Accuracy>0).
+ * See exahype2::KernelBenchmarkReference.
  */
-void initInputData(double* Q) {
-  parallelDfor( volume, repositories::{{SOLVER_INSTANCE}}.PatchSize + 2 * repositories::{{SOLVER_INSTANCE}}.HaloSize) {
-    int index = peano4::utils::dLinearised(volume,repositories::{{SOLVER_INSTANCE}}.PatchSize + 2 * repositories::{{SOLVER_INSTANCE}}.HaloSize) * (repositories::{{SOLVER_INSTANCE}}.NumberOfUnknowns + repositories::{{SOLVER_INSTANCE}}.NumberOfAuxiliaryVariables);
-    repositories::{{SOLVER_INSTANCE}}.initPointWisely(
-      ::exahype2::fv::getVolumeCentre( CellOffset + 0.5 * CellSize, CellSize, repositories::{{SOLVER_INSTANCE}}.PatchSize, volume),
-      Q + index
-    );
-  } endParallelDfor
-}
+exahype2::KernelBenchmarkReference referenceOutcome(NumberOfOutputEntriesPerPatch, Accuracy);
 
-/**
- * Store outcome of one compute kernel
- *
- * Make a persistent snapshot of a solution and assume, from hereon, that
- * this snapshot is the valid data. You can call this routine as often as
- * you want. Only the very first call will trigger a snapshot.
- */
-void storeOutcome(const double* Q, const double maxEigenvalue) {
-  ::tarch::multicore::Lock lock(validateOutcomeSemaphore);
-  if (validOutcome == nullptr) {
-    validOutcome = new double[NumberOfOutputEntriesPerPatch]{0.0};
-    std::memcpy(validOutcome, Q, sizeof(double) * NumberOfOutputEntriesPerPatch);
-    validMaxEigenvalue = maxEigenvalue;
-    logInfo("storeOutcome()", "Bookmarked reference solution");
-  }
-}
-
-
-/**
- * Validate data against pre-stored simulation outcome
- *
- * Works if and only if storeOutcome has been performed before.
- *
- * @return Tuple of maximum difference and total number of errors.
- */
-std::tuple<double, int> validateOutcome(
-  double*      Q,
-  int          patchIndex,
-  const double maxEigenvalue
-) {
-  ::tarch::multicore::Lock lock(validateOutcomeSemaphore);
-  int                      index         = 0;
-  int                      errors        = 0;
-  double                   maxDifference = 0.0;
-
-  for (int i = 0; i < NumberOfOutputEntriesPerPatch; i++) {
-    if (not ::tarch::la::equals(Q[i], validOutcome[i], Accuracy)) {
-      errors++;
-      std::cerr.precision(16);
-      logError(
-        "validateOutcome()",
-        std::fixed
-          << "Q[" << i << "]!=validOutcome[" << i << "]: " << Q[i]
-          << "!=" << validOutcome[i]
-      );
-    }
-    maxDifference = std::max(maxDifference, std::abs(Q[i] - validOutcome[i]));
-    index++;
-  }
-
-  if (not tarch::la::equals(maxEigenvalue, validMaxEigenvalue, Accuracy)) {
-    std::cerr.precision(16);
-    logError(
-      "validateOutcome()",
-      std::fixed
-        << " maxEigenvalue[" << patchIndex << "]!=validMaxEigenvalue["
-        << patchIndex << "]: " << maxEigenvalue << "!=" << validMaxEigenvalue
-    );
-    errors++;
-  }
-
-  return {maxDifference, errors};
-}
-
-
-void reportRuntime(
-  const std::string&                  kernelIdentificator,
-  const ::tarch::timing::Measurement& timingKernelLaunch,
-  int                                 patches
-) {
-  std::stringstream ss;
-  ss << "\\n";
-  ss << kernelIdentificator << ":\\n\\t";
-
-  ss << timingComputeKernel.getValue() << " |\\n\\t";
-  ss
-    << (timingComputeKernel.getValue() / patches / NumberOfFiniteVolumesPerPatch
-       )
-    << " |\\n\\t";
-  ss << timingComputeKernel.toString() << " |\\n\\t";
-
-  ss << timingKernelLaunch.getValue() << " |\\n\\t";
-  ss
-    << (timingKernelLaunch.getValue() / patches / NumberOfFiniteVolumesPerPatch
-       );
-  ss << " |\\n\\t" << timingKernelLaunch.toString();
-
-  logInfo("reportRuntime()", ss.str());
-  std::cout.flush();
-}
+///**
+// * Set input data according to the initial conditions provided for the solver
+// */
+//void initInputData(double* Q) {
+//  #pragma omp target
+//  parallelDfor( volume, repositories::{{SOLVER_INSTANCE}}.PatchSize + 2 * repositories::{{SOLVER_INSTANCE}}.HaloSize) {
+//    int index = peano4::utils::dLinearised(volume,repositories::{{SOLVER_INSTANCE}}.PatchSize + 2 * repositories::{{SOLVER_INSTANCE}}.HaloSize) * (repositories::{{SOLVER_INSTANCE}}.NumberOfUnknowns + repositories::{{SOLVER_INSTANCE}}.NumberOfAuxiliaryVariables);
+//    Abstract{{SOLVER_NAME}}::initPointWisely(
+//      ::exahype2::fv::getVolumeCentre( CellOffset + 0.5 * CellSize, CellSize, repositories::{{SOLVER_INSTANCE}}.PatchSize, volume),
+//      Q + index,
+//      Abstract{{SOLVER_NAME}}::Offloadable::Yes
+//    );
+//  } endParallelDfor
+//}
 
 /**
  * We want to use all kernels exactly the same way. However, the various
@@ -249,35 +164,35 @@ void reportRuntime(
  * interface, i.e., which are not patch data or the boolean, have to be
  * mapped onto template arguments.
  */
-template <void (*Kernel)(
-  exahype2::CellData<double, double>&,
-  const ::exahype2::fv::rusanov::FluxFunctor&,
-  const ::exahype2::fv::rusanov::MaxEigenvalueFunctor&,
-  tarch::timing::Measurement&
-)>
-void wrapHostKernel(int device, exahype2::CellData<double, double>& patchData) {
-  assertionEquals(device, tarch::accelerator::Device::HostDevice);
-  Kernel(
-    patchData,
-    [&](
-      const double* __restrict__ Q,
-      const tarch::la::Vector<Dimensions, double>& x,
-      int                                          normal,
-      double* __restrict__ F
-    )->void {
-      repositories::instanceOfEulerFVSmooth.flux(Q, x, normal, F);
-    },
-    [&](
-      const double* __restrict__ Q,
-      const tarch::la::Vector<Dimensions, double>& x,
-      int                                          normal,
-      double* __restrict__ lambdaMax
-    )->void {
-      repositories::instanceOfEulerFVSmooth.maxEigenvalue(Q, x, normal, lambdaMax);
-    },
-    timingComputeKernel
-  );
-}
+//template <void (*Kernel)(
+//  exahype2::CellData<double, double>&,
+//  const ::exahype2::fv::rusanov::FluxFunctor&,
+//  const ::exahype2::fv::rusanov::MaxEigenvalueFunctor&,
+//  tarch::timing::Measurement&
+//)>
+//void wrapHostKernel(int device, exahype2::CellData<double, double>& patchData) {
+//  assertionEquals(device, tarch::accelerator::Device::HostDevice);
+//  Kernel(
+//    patchData,
+//    [&](
+//      const double* __restrict__ Q,
+//      const tarch::la::Vector<Dimensions, double>& x,
+//      int                                          normal,
+//      double* __restrict__ F
+//    )->void {
+//      repositories::instanceOfEulerFVSmooth.flux(Q, x, normal, F);
+//    },
+//    [&](
+//      const double* __restrict__ Q,
+//      const tarch::la::Vector<Dimensions, double>& x,
+//      int                                          normal,
+//      double* __restrict__ lambdaMax
+//    )->void {
+//      repositories::instanceOfEulerFVSmooth.maxEigenvalue(Q, x, normal, lambdaMax);
+//    },
+//    timingComputeKernel
+//  );
+//}
 
 template <void (*Kernel)(exahype2::CellData<double, double>&, tarch::timing::Measurement&)>
 void wrapHostKernel(int device, exahype2::CellData<double, double>& patchData) {
@@ -298,6 +213,38 @@ void wrapDeviceKernel(int device, ::exahype2::CellData<double, double>& patchDat
   ::exahype2::CopyCellDataGPU<double, double> gpuCellData(patchData, NumberOfInputEntriesPerPatch, NumberOfOutputEntriesPerPatch, device);
   Kernel(device, gpuCellData, timingComputeKernel);
   gpuCellData.copyBackAndDestroy();
+}
+
+template <void (*Kernel)(exahype2::CellDataFlattened<double, double>&, tarch::timing::Measurement&)>
+void wrapFlattenedHostKernel(int device, ::exahype2::CellData<double, double>& patchData) {
+  assertion(device == tarch::accelerator::Device::HostDevice);
+  exahype2::CellDataFlattened<double, double> cellData(patchData, NumberOfInputEntriesPerPatch, NumberOfOutputEntriesPerPatch);
+  Kernel(cellData, timingComputeKernel);
+  cellData.copyBackAndDestroy();
+}
+
+template <void (*Kernel)(exahype2::MLIRCellDataFlattened&, tarch::timing::Measurement&)>
+void wrapMLIRFlattenedHostKernel(int device, ::exahype2::CellData<double, double>& patchData) {
+  assertion(device == tarch::accelerator::Device::HostDevice);
+  exahype2::MLIRCellDataFlattened mlirCellData(patchData, NumberOfInputEntriesPerPatch, NumberOfOutputEntriesPerPatch);
+  Kernel(mlirCellData, timingComputeKernel);
+  mlirCellData.copyBackAndDestroy();
+}
+
+template <void (*Kernel)(exahype2::MLIRCellDataFlattened&, tarch::timing::Measurement&)>
+void wrapMLIRFlattenedDeviceKernel(int device, ::exahype2::CellData<double, double>& patchData) {
+  assertion(device != tarch::accelerator::Device::HostDevice);
+  exahype2::MLIRCellDataFlattened mlirCellData(patchData, NumberOfInputEntriesPerPatch, NumberOfOutputEntriesPerPatch);
+  Kernel(mlirCellData, timingComputeKernel);
+  mlirCellData.copyBackAndDestroy();
+}
+
+template <void (*Kernel)(exahype2::MLIRCellDataNested&, tarch::timing::Measurement&)>
+void wrapMLIRNestedHostKernel(int device, ::exahype2::CellData<double, double>& patchData) {
+  assertion(device == tarch::accelerator::Device::HostDevice);
+  exahype2::MLIRCellDataNested mlirCellData(patchData, NumberOfInputEntriesPerPatch, NumberOfOutputEntriesPerPatch);
+  Kernel(mlirCellData, timingComputeKernel);
+  mlirCellData.copyBackAndDestroy();
 }
 
 /**
@@ -339,31 +286,27 @@ void runBenchmarks(int numberOfPatches, int launchingThreads) {
       //parallelFor(launchingThread, launchingThreads) {
       //for (int launchingThread=0; launchingThread < launchingThreads; launchingThread++){
         ::exahype2::CellData<double, double> patchData(patches);
-        for (int i = 0; i < patches; i++) {
-          patchData.QIn[i] = ::tarch::allocateMemory<double>(
-            NumberOfInputEntriesPerPatch,
-            ::tarch::MemoryLocation::ManagedSharedAcceleratorDeviceMemory
-          );
-          patchData.t[i]    = TimeStamp;
-          patchData.dt[i]   = TimeStepSize;
-          patchData.QOut[i] = ::tarch::allocateMemory<double>(
-            NumberOfOutputEntriesPerPatch,
-            ::tarch::MemoryLocation::ManagedSharedAcceleratorDeviceMemory
-          );
-          patchData.cellCentre[i] = ::tarch::la::Vector<Dimensions, double>(
-            CellOffset + 0.5 * CellSize
-          );
-          patchData.cellSize[i] = ::tarch::la::Vector<Dimensions, double>(
-            CellSize
-          );
-          patchData.maxEigenvalue[i] = 0.0;
-          initInputData(patchData.QIn[i]);
-          std::memset(
-            patchData.QOut[i],
-            0.0,
-            NumberOfOutputEntriesPerPatch * sizeof(double)
-          );
-        }
+        ::exahype2::setUpKernelBenchmarkPatches(
+          patchData,
+          patches,
+          NumberOfInputEntriesPerPatch,
+          NumberOfOutputEntriesPerPatch,
+          TimeStamp,
+          TimeStepSize,
+          ::tarch::la::Vector<Dimensions, double>(CellOffset + 0.5 * CellSize),
+          ::tarch::la::Vector<Dimensions, double>(CellSize),
+          [](
+            double* Qin,
+            const ::tarch::la::Vector<Dimensions, double>& cellCentre,
+            const ::tarch::la::Vector<Dimensions, double>& cellSize
+          ) -> void {
+            std::function<void(const tarch::la::Vector<Dimensions, double>&, double* __restrict__)> initFunction =
+              [&](const tarch::la::Vector<Dimensions, double>& x, double* __restrict__ I) -> void {
+                repositories::{{SOLVER_INSTANCE}}.initPointWisely(x, I);
+              };
+            cpp::flattened::{{SOLVER_NAME}}_initialiseFullPatch(Qin, cellCentre, cellSize, initFunction);
+          }
+        );
 
         ::tarch::timing::Watch
           watchKernelLaunch("::runBenchmarks", "assessKernel(...)", false);
@@ -375,8 +318,8 @@ void runBenchmarks(int numberOfPatches, int launchingThreads) {
           int    errors        = 0;
           double maxDifference = 0.0;
           for (int i = 0; i < patches; i++) {
-            storeOutcome(patchData.QOut[i], patchData.maxEigenvalue[i]);
-            auto [maxDifferencePerPatch, errorsPerPatch] = validateOutcome(
+            referenceOutcome.store(patchData.QOut[i], patchData.maxEigenvalue[i]);
+            auto [maxDifferencePerPatch, errorsPerPatch] = referenceOutcome.validate(
               patchData.QOut[i],
               i,
               patchData.maxEigenvalue[i]
@@ -397,22 +340,13 @@ void runBenchmarks(int numberOfPatches, int launchingThreads) {
           }
         }
 
-        for (int i = 0; i < patches; i++) {
-          ::tarch::freeMemory(
-            patchData.QIn[i],
-            ::tarch::MemoryLocation::ManagedSharedAcceleratorDeviceMemory
-          );
-          ::tarch::freeMemory(
-            patchData.QOut[i],
-            ::tarch::MemoryLocation::ManagedSharedAcceleratorDeviceMemory
-          );
-        }
+        ::exahype2::tearDownKernelBenchmarkPatches(patchData, patches);
       //}
       //endParallelFor
     }
 
     if (::tarch::mpi::Rank::getInstance().getRank() == ::tarch::mpi::Rank::getGlobalMasterRank()) {
-      reportRuntime(markerName, timingKernelLaunch, patches);
+      ::exahype2::reportKernelBenchmarkRuntime(markerName, timingComputeKernel, timingKernelLaunch, patches, NumberOfFiniteVolumesPerPatch);
     }
   };
 
@@ -506,6 +440,16 @@ int main(int argc, char** argv) {
     runBenchmarks(NumberOfPatchesToStudy[n], NumberOfLaunchingThreads);
   }
 
+  if constexpr (Accuracy > 0.0) {
+    logInfo(
+      "main()",
+      "All kernels yield the same outcome up to a accuracy of "
+        << Accuracy << " unless reported otherwise"
+    );
+  } else {
+    logInfo("main()", "No accuracy checks were performed");
+  }
+  
   ::exahype2::shutdownRuntime(
     {{NAMESPACE | join("::")}}::{{SUBNAMESPACE}}repositories::DataRepository::shutdownDatatypes
   );
@@ -540,7 +484,7 @@ int main(int argc, char** argv) {
             cppfile_template    = self.CPP_TEMPLATE,
             classname           = main_name,
             namespace           = self.project.rootnamespace,
-            subdirectory        = "./",
+            subdirectory        = self.project.temporary_directory,
             dictionary          = d,
             default_overwrite   = True,
         )

@@ -124,6 +124,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
     = "initial guess produced a non-finite residual (surface not evaluable: "
       "check the reference point, the initial radius, the data domain, and the "
       "variable mapping)";
+  result.stop = SpectralNewtonStop::InitialGuessNotEvaluable;
   return result;
   }
 
@@ -139,6 +140,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
       result.converged = true;
       result.iterations = iteration - 1;
       result.message = "converged";
+      result.stop = SpectralNewtonStop::Converged;
       return result;
     }
 
@@ -234,6 +236,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
         result.converged = false;
         result.iterations = iteration;
         result.message = std::string("LU failure: ") + error.what();
+        result.stop = SpectralNewtonStop::LinearSolveFailed;
         return result;
       }
 
@@ -296,6 +299,8 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
         ? "line search failed (no trial step reduced the residual)"
         : "line search failed (every trial surface was non-finite)";
       if (!preparationFailure.empty()) result.message += "; " + preparationFailure;
+      result.stop = anyTrialFinite ? SpectralNewtonStop::NoDescent
+                                   : SpectralNewtonStop::NoEvaluableTrialSurface;
       return result;
     }
 
@@ -316,6 +321,7 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
       result.converged = false;
       result.iterations = iteration;
       result.message = "diverged to spurious / non-star-shaped root (h left the valid range)";
+      result.stop = SpectralNewtonStop::LeftValidRange;
       return result;
     }
 
@@ -327,6 +333,8 @@ SpectralNewtonResult SolveSpectralNewton(const SpectralBasis& basis,
   result.converged = residualNorm < effectiveTolerance;
   result.iterations = options.maxIterations;
   result.message = result.converged ? "converged" : "max_iter reached";
+  result.stop = result.converged ? SpectralNewtonStop::Converged
+                                 : SpectralNewtonStop::MaxIterations;
   return result;
 }
 

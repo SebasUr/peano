@@ -203,6 +203,7 @@ SpectralNewtonResult SolvePDEforAH(
         rejected.converged    = false;
         rejected.iterations   = 0;
         rejected.message      = message.str();
+        rejected.stop         = SpectralNewtonStop::InitialGuessOutsideData;
         return rejected;
       }
     }

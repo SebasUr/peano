@@ -118,38 +118,14 @@ class _LoadPatchesFromCheckpoint(ActionSet):
         patch = self._solver._patch
         patch_with_halo = self._solver._patch_with_halo
         return f"""
-  constexpr int Unknowns           = {patch.no_of_unknowns};
-  constexpr int DoFsPerAxis        = {patch.dim[0]};
-  constexpr int Halo               = {self._halo_width};
-  constexpr int EntriesPerAxisHalo = DoFsPerAxis + 2 * Halo;
-
-  int numberOfEntries = Unknowns;
-  for (int d=0; d<Dimensions; d++) {{
-    numberOfEntries *= EntriesPerAxisHalo;
-  }}
-
-  const bool found = {self._reader}.readPatch(
+  {self._reader}.loadPatch(
     marker.x(),
     marker.h(),
-    numberOfEntries,
-    fineGridCell{patch_with_halo.name}.value
+    {patch.no_of_unknowns},
+    {patch.dim[0]},
+    fineGridCell{patch_with_halo.name}.value,
+    fineGridCell{patch.name}.value
   );
-  if (not found) {{
-    logError(
-      "touchCellFirstTime(...)",
-      "checkpoint {self._index_file_name} holds no patch for cell " << marker.toString()
-      << ". The mesh does not match the checkpoint"
-    );
-    std::abort();
-  }}
-
-  dfor(cell, DoFsPerAxis) {{
-    const int cellSerialised     = peano4::utils::dLinearised(cell, DoFsPerAxis);
-    const int cellWithHaloSerial = peano4::utils::dLinearised(cell + tarch::la::Vector<Dimensions,int>(Halo), EntriesPerAxisHalo);
-    for (int unknown=0; unknown<Unknowns; unknown++) {{
-      fineGridCell{patch.name}.value[cellSerialised*Unknowns+unknown] = fineGridCell{patch_with_halo.name}.value[cellWithHaloSerial*Unknowns+unknown];
-    }}
-  }}
 """
 
     def get_guard_of_operation(self, operation_name):
@@ -234,6 +210,25 @@ class LoadCheckpoint(Solver.GridConstruction):
     The time stamps of all solvers have to match, i.e. a project with
     several solvers has to load checkpoints of all of them, written at the
     same time.
+
+    ## Why the refinement task informs the load balancing itself
+
+    The refinement sweep repeats until the load balancing has stagnated and
+    reports that the mesh has been stationary
+    (@ref toolbox::loadbalancing::AbstractLoadBalancing::hasMeshBeenStationary()).
+    Only finishStep() updates both, i.e. the action
+    set toolbox.loadbalancing.api.actionsets.LoadBalancing which calls it has
+    to be part of this very task. In a task of its own, the setup terminates
+    only if the task graph compiler happens to fuse both tasks. We have
+    observed the endless repetition with the setup over a regular grid
+    (@ref exahype2.api.fv.SetupSimulationOverRegularGrid), which followed the
+    same pattern. We have not observed it with the setup from a checkpoint.
+
+    @image html repeating-task-load-balancing-before.png
+    @image html repeating-task-load-balancing-after.png
+
+    The sources of the graphs are the .dot files next to the images in
+    src/exahype2/api/blockstructured.
 
     """
 
@@ -328,12 +323,14 @@ class LoadCheckpoint(Solver.GridConstruction):
             entity=Entity.CELL,
             task_has_to_repeat=(
                 "not peano4::grid::isGridStationary( peano4::parallel::SpacetreeSet::getInstance().getGridStatistics() )"
-                " or ( ::toolbox::loadbalancing::LoadBalancingService::getInstance().hasLoadBalancing()"
-                " and ( not ::toolbox::loadbalancing::LoadBalancingService::getInstance().getLoadBalancing()->hasStagnated()"
-                " or ::toolbox::loadbalancing::LoadBalancingService::getInstance().getLoadBalancing()->hasSplitRecently() ) )"
+                " or "
+                + toolbox.loadbalancing.api.actionsets.LoadBalancing.IS_LOAD_BALANCING_BUSY
             ),
         )
         refine_task.add_action_set(_RefineFromCheckpoint(reader, includes))
+        # The task repeats until the load balancing has stagnated, which only
+        # finishStep() tells. The action set hence has to be part of this task,
+        # as in the setup over a regular grid.
         refine_task.add_action_set(toolbox.loadbalancing.api.actionsets.LoadBalancing())
 
         consolidate_load_balancing_task = peano4.api.taskgraph.Task(
@@ -345,14 +342,19 @@ class LoadCheckpoint(Solver.GridConstruction):
                 " and ::toolbox::loadbalancing::LoadBalancingService::getInstance().getLoadBalancing()->hasSplitRecently() )"
             ),
         )
-        consolidate_load_balancing_task.add_action_set(
+        consolidate_balance_task = peano4.api.taskgraph.Task(
+            name=f"{self._solver.name}_Consolidate load balancing",
+            entity=peano4.api.taskgraph.Task.GridEntity.GLOBAL,
+        )
+        consolidate_balance_task.add_action_set(
             toolbox.loadbalancing.api.actionsets.ToggleLoadBalancing(
                 enable_load_balancing=False, plug_into_prepare_traversal=True
             )
         )
-        consolidate_load_balancing_task.add_action_set(
+        consolidate_balance_task.add_action_set(
             toolbox.loadbalancing.api.actionsets.LoadBalancing()
         )
+        consolidate_balance_task.add_dependency(consolidate_load_balancing_task)
         consolidate_load_balancing_task.add_dependency(refine_task)
 
         load_task = peano4.api.taskgraph.Task(
@@ -385,6 +387,7 @@ class LoadCheckpoint(Solver.GridConstruction):
 
         setup_simulation.add_task(refine_task)
         setup_simulation.add_task(consolidate_load_balancing_task)
+        setup_simulation.add_task(consolidate_balance_task)
         setup_simulation.add_task(load_task)
 
         if peano4.api.Logger().is_visualisation:

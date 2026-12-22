@@ -1,6 +1,7 @@
 # This file is part of the ExaHyPE2 project. For conditions of distribution and
 # use, please see the copyright notice at www.peano-framework.org
 import peano4.api
+import toolbox.blockstructured.api
 import peano4.api.output.Jinja2TemplatedHeaderImplementationFilePair
 from peano4.api.taskgraph.compiler.PropagateUseStatements import propagate_use_statements
 from peano4.api.taskgraph.compiler.DeriveLoadStoreComputeFlag import derive_load_store_compute_flag
@@ -120,7 +121,10 @@ class Project(object):
         # graph without exploiting any of its parallelism; assign a
         # different translate() routine (e.g. from a hypothetical
         # peano4.api.taskgraph.compiler.Parallel) to use a smarter one.
+        # To enable persistent GPU data an additional list of task names which
+        # should be persistent needs to be provided to the function
         self.compiler = peano4.api.taskgraph.compiler.Sequential.translate
+        self.persistent_gpu_tasks: list[str] = []
 
 
     def set_load_balancing(self, load_balancer_name, load_balancer_arguments=""):
@@ -281,16 +285,15 @@ class Project(object):
 
         Add a solver, or a host of several coupled solvers
 
-        @param solver: exahype2.api.Solver or exahype2.api.SolverHost
-          A host (@ref exahype2.api.SolverHost) brings its solvers along. The
-          project registers each of them with its solver repository and
-          README, but lets the host realise them, so the host can couple the
-          task graphs of its solvers.
+        @param solver: exahype2.api.Solver or a coupling
+          A coupling (e.g. exagrype.api.FOSOSolver) brings its solvers along,
+          i.e. it has an attribute solvers. The project registers each of them
+          with its solver repository and README, but lets the coupling realise
+          them (generate_solver_realisation()), so it can couple the task
+          graphs of its solvers.
 
         """
-        from .SolverHost import SolverHost
-
-        if isinstance(solver, SolverHost):
+        if hasattr(solver, "solvers"):
             self._solvers.extend(solver.solvers)
         else:
             self._solvers.append(solver)
@@ -508,10 +511,19 @@ thus appreciate any citation of the original release paper
         # observers (aka Peano grid traversals) which the code should
         # run through for a given phase.
         #
-        setup_simulation_steps = self.compiler(setup_simulation, "SetupSimulation", peano_project)
-        time_step_steps        = self.compiler(time_step, "TimeStep", peano_project)
-        plot_steps             = self.compiler(plot, "Plot", peano_project)
-        mesh_adaptation_steps  = self.compiler(mesh_adaptation, "MeshAdaptation", peano_project)
+        for graph in (setup_simulation, time_step, plot, mesh_adaptation):
+            toolbox.blockstructured.api.ClearFaceProjections.add_clearing_action_sets(graph)
+
+        if "WithPersistentGPUData" in self.compiler.__module__:
+            setup_simulation_steps = self.compiler(setup_simulation, "SetupSimulation", peano_project, self.persistent_gpu_tasks)
+            time_step_steps        = self.compiler(time_step, "TimeStep", peano_project, self.persistent_gpu_tasks)
+            plot_steps             = self.compiler(plot, "Plot", peano_project, self.persistent_gpu_tasks)
+            mesh_adaptation_steps  = self.compiler(mesh_adaptation, "MeshAdaptation", peano_project, self.persistent_gpu_tasks)
+        else:
+            setup_simulation_steps = self.compiler(setup_simulation, "SetupSimulation", peano_project)
+            time_step_steps        = self.compiler(time_step, "TimeStep", peano_project)
+            plot_steps             = self.compiler(plot, "Plot", peano_project)
+            mesh_adaptation_steps  = self.compiler(mesh_adaptation, "MeshAdaptation", peano_project)
 
         #
         # Setup runs once, as a prequel to both time stepping and plotting;
