@@ -33,15 +33,15 @@ def test_leaf_distribution_balanced_across_subtrees(dimensions, number_of_subtre
     """
     # Arrange: tree with 2 levels; all cells initially in subtree 0
     tree = RegularGridGenerator(
-        name=f"pytest-tree-stage-i-{dimensions}d", max_level=2, dimensions=dimensions
+        name=f"pytest-tree-stage-i-{dimensions}d", max_level=2, dimensions=dimensions, domain_offset=[0.0] * dimensions, domain_size=[1.0] * dimensions
     )
 
     # Collect all leaf nodes before Stage I
     leaf_count_before = tree._leaf_count
 
-    # Act: run Stage I only (BFS traversal, default)
+    # Act: run Stage I only
     decomposition = _balanced_decomposition(leaf_count_before, number_of_subtrees)
-    has_leaves, moved_nodes = split_strategy.distribute_leaves_bottom_up(tree, decomposition)
+    has_leaves, moved_nodes = split_strategy.distribute_leaves_along_sfc(tree, decomposition)
 
     # Assert: leaves were found and redistribution occurred
     assert has_leaves
@@ -74,7 +74,7 @@ def test_leaf_distribution_does_not_modify_non_leaf_nodes(dimensions):
     """
     # Arrange: tree with 3 levels; all cells initially in subtree 0
     tree = RegularGridGenerator(
-        name=f"pytest-tree-nonleaf-check-{dimensions}d", max_level=3, dimensions=dimensions
+        name=f"pytest-tree-nonleaf-check-{dimensions}d", max_level=3, dimensions=dimensions, domain_offset=[0.0] * dimensions, domain_size=[1.0] * dimensions
     )
 
     # Capture non-leaf node assignments before Stage I
@@ -109,7 +109,7 @@ def test_leaf_distribution_does_not_modify_non_leaf_nodes(dimensions):
 
     # Act: run Stage I
     decomposition = _balanced_decomposition(tree._leaf_count, 2)
-    split_strategy.distribute_leaves_bottom_up(tree, decomposition)
+    split_strategy.distribute_leaves_along_sfc(tree, decomposition)
 
     # Assert: all non-leaf nodes remain unchanged
     for level_coords, subtree_before in non_leaf_assignments_before.items():
@@ -137,7 +137,7 @@ def test_leaf_distribution_only_redistributes_subtree_0(dimensions):
     """
     # Arrange: tree with 2 levels
     tree = RegularGridGenerator(
-        name=f"pytest-tree-subtree0-only-{dimensions}d", max_level=2, dimensions=dimensions
+        name=f"pytest-tree-subtree0-only-{dimensions}d", max_level=2, dimensions=dimensions, domain_offset=[0.0] * dimensions, domain_size=[1.0] * dimensions
     )
 
     # Manually assign some leaves to subtree 1 (mark a corner block)
@@ -161,7 +161,7 @@ def test_leaf_distribution_only_redistributes_subtree_0(dimensions):
 
     # Act: run Stage I
     decomposition = _balanced_decomposition(tree._leaf_count, 1)
-    split_strategy.distribute_leaves_bottom_up(tree, decomposition)
+    split_strategy.distribute_leaves_along_sfc(tree, decomposition)
 
     # Assert: leaves in subtree 1 remain in subtree 1
     if dimensions == 2:
@@ -190,7 +190,7 @@ def test_leaf_distribution_preserves_node_existence_weights(dimensions):
     """
     # Arrange: tree with 2 levels
     tree = RegularGridGenerator(
-        name=f"pytest-tree-weights-{dimensions}d", max_level=2, dimensions=dimensions
+        name=f"pytest-tree-weights-{dimensions}d", max_level=2, dimensions=dimensions, domain_offset=[0.0] * dimensions, domain_size=[1.0] * dimensions
     )
 
     # Capture all node weights before Stage I
@@ -212,7 +212,7 @@ def test_leaf_distribution_preserves_node_existence_weights(dimensions):
 
     # Act: run Stage I
     decomposition = _balanced_decomposition(tree._leaf_count, 2)
-    split_strategy.distribute_leaves_bottom_up(tree, decomposition)
+    split_strategy.distribute_leaves_along_sfc(tree, decomposition)
 
     # Assert: all weights remain unchanged
     for level_coords, weight_before in weights_before.items():
@@ -239,7 +239,7 @@ def test_leaf_distribution_returns_correct_moved_nodes_count(dimensions):
     """
     # Arrange: tree with 2 levels
     tree = RegularGridGenerator(
-        name=f"pytest-tree-move-count-{dimensions}d", max_level=2, dimensions=dimensions
+        name=f"pytest-tree-move-count-{dimensions}d", max_level=2, dimensions=dimensions, domain_offset=[0.0] * dimensions, domain_size=[1.0] * dimensions
     )
 
     number_of_subtrees = 2
@@ -247,7 +247,7 @@ def test_leaf_distribution_returns_correct_moved_nodes_count(dimensions):
 
     # Act: run Stage I
     decomposition = _balanced_decomposition(tree._leaf_count, number_of_subtrees)
-    has_leaves, moved_nodes = split_strategy.distribute_leaves_bottom_up(tree, decomposition)
+    has_leaves, moved_nodes = split_strategy.distribute_leaves_along_sfc(tree, decomposition)
 
     # Assert: moved_nodes list length is correct
     assert len(moved_nodes) == number_of_subtrees

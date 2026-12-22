@@ -37,7 +37,7 @@ def _lopsided(solver, **arguments):
 
 
 def _tasks(solver, directory):
-    exahype2_project = types.SimpleNamespace(periodic_BC=[True, True, True])
+    exahype2_project = types.SimpleNamespace(periodic_BC=[True, True, True], _dimensions=3)
     peano_project = peano4.api.Project(["probe"], "probe", str(directory))
     time_step = peano4.api.taskgraph.Graph()
     solver.numerical_scheme.construct_output(exahype2_project, peano_project, time_step)
@@ -125,6 +125,23 @@ def test_advected_quantities_have_to_exist():
         )
 
 
+def test_velocity_has_to_be_an_unknown():
+    """! The lopsided advection sees the unknowns only, no auxiliary variables"""
+    solver = _solver()
+    solver.add_auxiliary_variables(
+        exahype2.api.AuxiliaryVariables("Background", {"w": 3})
+    )
+    first_auxiliary_entry = solver.unknowns
+    for velocity in ["w", [first_auxiliary_entry + d for d in range(3)]]:
+        with pytest.raises(ValueError):
+            _scheme(
+                solver,
+                right_hand_side_kernel=Kernel.CentralDifferencesWithLopsidedAdvection,
+                advection_velocity=velocity,
+                advected_quantities=["u"],
+            )
+
+
 def test_velocity_needs_one_entry_per_dimension(tmp_path):
     solver = _solver()
     _scheme(
@@ -147,8 +164,8 @@ def test_resolve_quantities_selects_names_and_indices():
             resolve(solver, quantities)
 
 
-def test_ccz4_lopsided_advection_quantities():
-    solver = exagrype.api.FOCCZ4Solver("CCZ4", parameters={"CCZ4bs": 1.0, "CCZ4sk": 1.0})
+def test_ccz4_advected_quantities():
+    solver = exagrype.api.FOCCZ4Solver("CCZ4", parameters={"CCZ4b": 1, "CCZ4s": 1})
     scheme = exagrype.api.FD4WithKODissipation(
         solver,
         10,
@@ -156,20 +173,27 @@ def test_ccz4_lopsided_advection_quantities():
         kreiss_oliger_sigma=1.0,
         right_hand_side_kernel=Kernel.CentralDifferencesWithLopsidedAdvection,
         advection_velocity=exagrype.api.FOCCZ4Solver.ADVECTION_VELOCITY,
-        advected_quantities=solver.lopsided_advection_quantities(),
+        advected_quantities=solver.advected_quantities(),
     )
     assert scheme.advection_velocity == [17, 18, 19]
-    # Everything but G (0-5), lapse (16), shift (17-19), phi (24) and K0 (58)
+    # Everything but G (0-5), lapse (16), shift (17-19) and phi (24)
     assert scheme.advected_quantities == (
         list(range(6, 16)) + list(range(20, 24)) + list(range(25, 58))
     )
     # Without the advection of the shift, b and the derivatives of the shift
     # are not advected
-    assert "b" not in exagrype.api.FOCCZ4Solver("CCZ4").lopsided_advection_quantities()
+    assert "b" not in exagrype.api.FOCCZ4Solver("CCZ4").advected_quantities()
+    # The non-shifting shift advects everything but b and the derivatives of
+    # the shift, too
+    non_shifting = exagrype.api.FOCCZ4Solver(
+        "CCZ4", parameters={"CCZ4b": 0, "CCZ4s": 1}
+    ).advected_quantities()
+    shifting = solver.advected_quantities()
+    assert set(shifting) - set(non_shifting) == {"b", "dxShift", "dyShift", "dzShift"}
 
 
 def test_dissipation_runs_after_lopsided_advection(tmp_path):
-    solver = exagrype.api.FOCCZ4Solver("CCZ4", parameters={"CCZ4bs": 1.0, "CCZ4sk": 1.0})
+    solver = exagrype.api.FOCCZ4Solver("CCZ4", parameters={"CCZ4b": 1, "CCZ4s": 1})
     solver.numerical_scheme = exagrype.api.FD4WithKODissipation(
         solver,
         5,
@@ -177,9 +201,11 @@ def test_dissipation_runs_after_lopsided_advection(tmp_path):
         kreiss_oliger_sigma=1.0,
         right_hand_side_kernel=Kernel.CentralDifferencesWithLopsidedAdvection,
         advection_velocity="shift",
-        advected_quantities=solver.lopsided_advection_quantities(),
+        advected_quantities=solver.advected_quantities(),
     )
     assert solver.numerical_scheme.overlap == 3
+    # The realisation of the solver registers the kernel terms in front of the scheme
+    solver._register_kernel_terms()
     tasks = _tasks(solver, tmp_path)
     chain = [
         "CCZ4_Evaluate Runge-Kutta right hand side stage 0",

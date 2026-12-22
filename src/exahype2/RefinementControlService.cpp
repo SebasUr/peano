@@ -83,6 +83,18 @@ void exahype2::RefinementControlService::receiveDanglingMessages() {
 #endif
 }
 
+void exahype2::RefinementControlService::eraseAllEvents() {
+  tarch::multicore::RecursiveLock lock(_semaphore);
+  if (not _committedEvents.empty() or not _localNewEvents.empty()) {
+    logInfo("eraseAllEvents()", "erase refine and erase events: " << toString());
+  }
+  _localNewEvents.clear();
+  _localNewSiblingEraseEvents.clear();
+  _remoteNewEvents.clear();
+  _committedEvents.clear();
+}
+
+
 std::string exahype2::RefinementControlService::toString() const {
   std::ostringstream msg;
   msg
@@ -167,7 +179,7 @@ void exahype2::RefinementControlService::keepOnlyCompleteSiblingEraseEvents() {
       const tarch::la::Vector<Dimensions, double> offset = child.parentCentre - 0.5 * width;
       _localNewEvents.push_back(std::pair<peano4::grid::GridControlEvent, int>(
         peano4::grid::GridControlEvent(
-          peano4::grid::GridControlEvent::RefinementControl::Erase, offset, width, child.event.getH()
+          peano4::grid::GridControlEvent::RefinementControl::Erase, offset, width, child.event.getH(), child.parentH
         ),
         child.lifetime
       ));

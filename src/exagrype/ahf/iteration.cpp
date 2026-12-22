@@ -164,6 +164,7 @@ SpectralNewtonResult SolvePDEforAH(
     SpectralNewtonResult rejected;
     rejected.coefficients = initialCoefficients;
     rejected.message = "SolvePDEforAH: grid coordinates changed; rebuild the Cartesian interpolator";
+    rejected.stop = SpectralNewtonStop::InitialGuessNotEvaluable;
     return rejected;
   }
 
@@ -203,6 +204,7 @@ SpectralNewtonResult SolvePDEforAH(
         rejected.converged    = false;
         rejected.iterations   = 0;
         rejected.message      = message.str();
+        rejected.stop         = SpectralNewtonStop::InitialGuessOutsideData;
         return rejected;
       }
     }
@@ -226,6 +228,7 @@ SpectralNewtonResult SolvePDEforAH(
     SpectralNewtonResult rejected;
     rejected.coefficients = initialCoefficients;
     rejected.message = std::string("SolvePDEforAH: shell construction failed: ") + error.what();
+    rejected.stop = SpectralNewtonStop::InitialGuessNotEvaluable;
     return rejected;
   }
   const SpectralResidual residual = detail::MakeInterpolatedSurfaceResidual(

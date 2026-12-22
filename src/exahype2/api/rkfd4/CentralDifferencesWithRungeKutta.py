@@ -3,6 +3,7 @@
 import enum
 import os
 import re
+from collections import OrderedDict
 
 import peano4.api
 import peano4.api.dastgen2
@@ -10,8 +11,10 @@ import peano4.api.datamodel
 import peano4.api.taskgraph
 import toolbox.blockstructured.api
 import toolbox.loadbalancing.api.actionsets
-import exahype2.api.dslhype as dslhype
+#import exahype2.api.dslhype as dslhype
+import exahype2.api.dslhype2 as dslhype
 
+from exahype2.api import Target, OutputLanguage, MemoryLayout, IncludeMLIRFunctions, KernelConfiguration
 from ..MaxEigenvalue import MaxEigenvalue
 from ..Solver import Solver
 from ..AuxiliaryVariables import (
@@ -25,6 +28,8 @@ from ..rungekutta.LinearCombination import generate_linear_combination_kernel
 from ..rungekutta.LinearCombination import include_implementation_into_header
 from . import FD4Kernels
 from .Quantities import resolve_quantities
+from ..Quantities import resolve_auxiliary_derivatives
+from . import CompactSecondDerivatives
 from .actionsets import AddLopsidedAdvection
 from .actionsets import ApplyDirichletBoundaryConditions
 from ..blockstructured.BoundaryConditions import get_access_to_persistent_face_data
@@ -33,10 +38,12 @@ from ..blockstructured.SommerfeldBoundaryConditions import SommerfeldBoundaryCon
 from ..blockstructured.create_dynamic_mesh_refinement_action_set import (
     create_dynamic_mesh_refinement_action_set,
 )
+from ..InitPointWisely import InitPointWisely
+from .InitialConditionsKernel import InitialConditionsGenerator
 from .actionsets import ComputeLinearCombination
 from .actionsets import ComputeMaxEigenvalue
 from .actionsets import ComputeTimeStepSize
-from .actionsets import EvaluateRungeKuttaRightHandSide
+from .actionsets import EvaluateRungeKuttaRightHandSide, EvaluateRungeKuttaRightHandSideWithDataMovement
 from .actionsets import ProjectPatchOntoFaces
 from .actionsets import ReduceMaxEigenvalue
 from .actionsets import RollOverUpdatedFaceWithSommerfeldBoundaryConditions
@@ -134,7 +141,7 @@ class CentralDifferencesWithRungeKutta(Solver.NumericalScheme):
     exahype2.api.blockstructured.BoundaryConditions.get_boundary_conditions()). Sommerfeld
     conditions also require a MaxEigenvalue term, and a Butcher tableau whose
     stage time stamps do not decrease. @ref
-    benchmarks_exahype2_euler_smooth_fd4 demonstrates fourth-order
+    benchmarks_exahype2_euler_smooth_setup demonstrates fourth-order
     convergence for the Euler equations.
 
     ## Extending the scheme
@@ -170,6 +177,14 @@ class CentralDifferencesWithRungeKutta(Solver.NumericalScheme):
       these advection terms themselves. As the lopsided stencils reach
       three grid cells into the neighbouring patches, the halo is three
       grid cells wide.
+
+    Independent of the kernel, auxiliary variables which are derivatives of
+    unknowns (argument auxiliary_derivatives) get compact second
+    derivatives along their own axis: The kernels hand the
+    non-conservative product the compact five-point second derivative of the
+    unknown instead of the first derivative of the derivative
+    (@ref exahype2.api.rkfd4.CompactSecondDerivatives,
+    src/exahype2/api/rkfd4/adrs/0003-compact-second-derivatives-of-auxiliary-derivatives.md).
 
     ## Data flow
 
@@ -218,6 +233,13 @@ class CentralDifferencesWithRungeKutta(Solver.NumericalScheme):
     ## Width of the halo. Subclasses with wider stencils override it.
     HALO_SIZE = 2
 
+    ## Name of the task that projects the outcome of a stage onto the faces,
+    ## restricts the hanging faces and rolls the faces over, without the
+    ## solver's name as prefix. The placeholder is "stage k" for the outcome
+    ## of an intermediate stage and "solution" after the last stage. Coupled
+    ## solvers (exagrype.api.scalarfield) look the task up by this name.
+    PROJECTION_TASK_NAME = "Project {} onto faces"
+
     @property
     def halo_size(self) -> int:
         """! Width of the halo. Alias of HALO_SIZE, as the generic parts of exahype2.api expect this name."""
@@ -241,6 +263,7 @@ class CentralDifferencesWithRungeKutta(Solver.NumericalScheme):
         right_hand_side_kernel: "CentralDifferencesWithRungeKutta.RightHandSideKernel" = RightHandSideKernel.CentralDifferences,
         advection_velocity=None,
         advected_quantities=None,
+        auxiliary_derivatives=None,
         min_volume_size: float = None,
         max_volume_size: float = None,
         interpolation: "toolbox.blockstructured.api.InterpolateHangingFaces.Scheme" = toolbox.blockstructured.api.InterpolateHangingFaces.Scheme.Linear,
@@ -288,12 +311,27 @@ class CentralDifferencesWithRungeKutta(Solver.NumericalScheme):
           which hold the advection velocity, one per dimension. Pass the name
           of a variable with one entry per dimension (e.g. "shift" for
           exagrype.api.FOCCZ4Solver), or a list of names or indices. The
-          velocity may be an auxiliary variable.
+          velocity has to be an unknown: the scheme hands the lopsided
+          advection the patch of the unknowns with halo, which holds no
+          auxiliary variables, and names or indices of auxiliary variables
+          raise a ValueError. exahype2::fd::addLopsidedAdvection() itself
+          could read the velocity from auxiliary variables, but the scheme
+          passes it none.
 
         @param advected_quantities: List[str or int] or None
           Only for CentralDifferencesWithLopsidedAdvection: the unknowns
           which are advected, as names of variables or indices of entries,
           @see exahype2.api.rkfd4.Quantities.resolve_quantities().
+
+        @param auxiliary_derivatives: List[Tuple[str, str, int, float]] or None
+          Auxiliary variables which are derivatives of unknowns, as rows
+          (derivative, unknown, axis, factor), @see
+          exahype2.api.Quantities.resolve_auxiliary_derivatives(). For these
+          entries, the right-hand side hands the non-conservative product the
+          compact second derivative of the unknown along the row's axis instead
+          of the first derivative of the derivative
+          (@ref exahype2.api.rkfd4.CompactSecondDerivatives). None (the
+          default) leaves the kernels unchanged.
 
         @param min_volume_size: float
           The time step asks for a refinement of a cell only if its grid
@@ -382,6 +420,11 @@ class CentralDifferencesWithRungeKutta(Solver.NumericalScheme):
                 )
             self.advection_velocity = None
             self.advected_quantities = None
+        self.auxiliary_derivatives = (
+            None
+            if auxiliary_derivatives is None
+            else resolve_auxiliary_derivatives(solver, auxiliary_derivatives)
+        )
         self.patch_size = patch_size
         assert (
             min_volume_size is None
@@ -397,8 +440,27 @@ class CentralDifferencesWithRungeKutta(Solver.NumericalScheme):
         # namespace
         self.kernel_namespace = None
         self.max_eigenvalue_kernel_call = None
+        self._generator = CentralDifferencesWithRungeKuttaGenerator(solver, [(Target.Serial, False, OutputLanguage.CPP, MemoryLayout.AoS_AllNested, [])])
         self.__create_data_structures()
 
+    @property
+    def kernel_function_name(self) -> str:
+        """!
+        Name of the generated time step kernel. It carries the solver name,
+        as do the kernels/<SolverName>_fd4*.h files holding it, so two
+        solvers' kernels do not clash.
+        """
+        return self._solver.name + "_rightHandSideWithFD4"
+
+    @property
+    def max_eigenvalue_kernel_function_name(self) -> str:
+        """!
+        Name of the generated kernel which determines the maximum eigenvalue
+        over a patch. It is a kernel of its own, i.e. the time step kernel
+        does not return any eigenvalue (@ref exahype2.api.rkfd4.actionsets.ComputeMaxEigenvalue).
+        """
+        return self._solver.name + "_maxEigenvalueOverPatch"
+    
     @property
     def overlap(self) -> int:
         """!
@@ -451,8 +513,40 @@ class CentralDifferencesWithRungeKutta(Solver.NumericalScheme):
         @return List[peano4.api.solversteps.ActionSet]
 
         """
+        if self._generator._configurations[0][2] == OutputLanguage.CPP:
+            if self._generator._configurations[0][0] == Target.Accelerator:
+                action_set = EvaluateRungeKuttaRightHandSideWithDataMovement(
+                    self._solver,
+                    stage,
+                    guard=cell_guard,
+                    temporary_cell_data_structure="::exahype2::CopyCellDataGPU"
+                )
+            elif self._generator._configurations[0][3] == MemoryLayout.AoS_AllFlattened or self._generator._configurations[0][3] == MemoryLayout.AoS_CellDataFlattened_TemporariesNested:
+                action_set = EvaluateRungeKuttaRightHandSideWithDataMovement(
+                    self._solver,
+                    stage,
+                    guard=cell_guard,
+                    temporary_cell_data_structure="::exahype2::CellDataFlattened"
+                )
+            else:
+                action_set = EvaluateRungeKuttaRightHandSide(self._solver, stage, guard=cell_guard)
+        else:
+            if self._generator._configurations[0][3] == MemoryLayout.AoS_AllNested or self._generator._configurations[0][3] == MemoryLayout.AoS_CellDataNested_TemporariesFlattened:
+                action_set= EvaluateRungeKuttaRightHandSideWithDataMovement(
+                        self._solver,
+                        stage,
+                        guard=cell_guard,
+                        temporary_cell_data_structure="::exahype2::MLIRCellDataNested"
+                    )
+            else:
+                action_set = EvaluateRungeKuttaRightHandSideWithDataMovement(
+                    self._solver,
+                    stage,
+                    guard=cell_guard,
+                    temporary_cell_data_structure="::exahype2::MLIRCellDataFlattened"
+                )
         action_sets = [
-            EvaluateRungeKuttaRightHandSide(self._solver, stage, guard=cell_guard)
+            action_set
         ]
         if (
             self.right_hand_side_kernel
@@ -700,245 +794,6 @@ Patch overlap data
             "false"
         )
 
-    def __create_kernels(self, output_directory):
-        """!
-
-        Translate the DSLHyPE kernels into C++
-
-        The kernels end up in the kernels/ subdirectory of output_directory:
-
-        - {SolverName}_fd4_2d.h/.cpph and {SolverName}_fd4_3d.h/.cpph hold
-          the right-hand side (@ref exahype2.api.rkfd4.FD4Kernels).
-        - {SolverName}_fd4_eigenvalue_2d.h/.cpph and
-          {SolverName}_fd4_eigenvalue_3d.h/.cpph hold the maximum
-          eigenvalue over a patch. They exist only with adaptive time step
-          sizes.
-        - {SolverName}_fd4.h includes the variants for the dimension the
-          code is compiled for.
-        - rungekutta_linear_combination.h/.cpph holds the linear combination
-          of the Runge-Kutta estimates (@ref
-          exahype2.api.rungekutta.LinearCombination).
-
-        Calling this function is delayed until all PDE term information is
-        provided, as the kernels contain only the PDE terms the solver has.
-
-        """
-        template_parameters = [
-            dslhype.SyntaxTree.Argument("NC", dslhype.SyntaxTree.TInteger()),
-            dslhype.SyntaxTree.Argument("H", dslhype.SyntaxTree.TInteger()),
-            dslhype.SyntaxTree.Argument(
-                "NumberOfUnknowns", dslhype.SyntaxTree.TInteger()
-            ),
-            dslhype.SyntaxTree.Argument(
-                "NumberOfAuxiliaryVariables", dslhype.SyntaxTree.TInteger()
-            ),
-        ]
-        functor_parameters = [
-            dslhype.SyntaxTree.Argument(
-                "flux",
-                dslhype.SyntaxTree.TCustom(
-                    "const ::exahype2::fv::rusanov::FluxFunctor&"
-                ),
-                "(!llvm.ptr, !llvm.ptr, !llvm.ptr, f64, f64, i32, !llvm.ptr) -> ()",
-            ),
-            dslhype.SyntaxTree.Argument(
-                "nonconservativeProduct",
-                dslhype.SyntaxTree.TCustom(
-                    "const ::exahype2::fv::rusanov::NonconservativeProductFunctor&"
-                ),
-                "(!llvm.ptr, !llvm.ptr, !llvm.ptr, !llvm.ptr, f64, f64, i32, !llvm.ptr) -> ()",
-            ),
-            dslhype.SyntaxTree.Argument(
-                "volumetricSource",
-                dslhype.SyntaxTree.TCustom(
-                    "const ::exahype2::fv::rusanov::VolumetricSourceFunctor&"
-                ),
-                "(!llvm.ptr, !llvm.ptr, f64, !llvm.ptr) -> ()",
-            ),
-            dslhype.SyntaxTree.Argument(
-                "maxEigenvalue",
-                dslhype.SyntaxTree.TCustom(
-                    "const ::exahype2::fv::rusanov::MaxEigenvalueFunctor&"
-                ),
-                "(!llvm.ptr, !llvm.ptr, !llvm.ptr, f64, f64, i32, !llvm.ptr) -> ()",
-            ),
-        ]
-
-        kernels = [
-            (
-                FD4Kernels.rightHandSideWithFD42D,
-                "_fd4_2d",
-                self.right_hand_side_kernel_name,
-            ),
-            (
-                FD4Kernels.rightHandSideWithFD43D,
-                "_fd4_3d",
-                self.right_hand_side_kernel_name,
-            ),
-        ]
-        if self.has_adaptive_time_step_size:
-            kernels += [
-                (
-                    FD4Kernels.maxEigenvalueOverPatch2D,
-                    "_fd4_eigenvalue_2d",
-                    self.max_eigenvalue_kernel_name,
-                ),
-                (
-                    FD4Kernels.maxEigenvalueOverPatch3D,
-                    "_fd4_eigenvalue_3d",
-                    self.max_eigenvalue_kernel_name,
-                ),
-            ]
-        for function, file_suffix, function_name in kernels:
-            dslhype.translate_dslhype_function(
-                function=function,
-                function_namespace=self.kernel_namespace,
-                template_parameters=template_parameters,
-                functor_parameters=functor_parameters,
-                pde_terms=self._solver.pde_terms,
-                output_file_name=self._solver.name + file_suffix,
-                target=dslhype.Target.Serial,
-                stateless=False,
-                function_name=function_name,
-                output_directory=output_directory,
-            )
-
-        for _, file_suffix, _ in kernels:
-            include_implementation_into_header(
-                os.path.join(output_directory, "kernels"),
-                f"{self._solver.name}{file_suffix}",
-            )
-
-        includes_2d = "\n".join(
-            f'    #include "{self._solver.name}{file_suffix}.h"'
-            for _, file_suffix, _ in kernels
-            if file_suffix.endswith("2d")
-        )
-        includes_3d = "\n".join(
-            f'    #include "{self._solver.name}{file_suffix}.h"'
-            for _, file_suffix, _ in kernels
-            if file_suffix.endswith("3d")
-        )
-        with open(
-            os.path.join(output_directory, "kernels", f"{self._solver.name}_fd4.h"), "w"
-        ) as file:
-            file.write(
-                f"""#pragma once
-#if Dimensions == 2
-{includes_2d}
-#else
-{includes_3d}
-#endif
-"""
-            )
-
-        generate_linear_combination_kernel(self.kernel_namespace, output_directory)
-
-    def __construct_kernel_call(self, function_name, additional_arguments):
-        """!
-
-        Construct the call of a generated kernel
-
-        The kernel takes a ::exahype2::CellData called patchData, the
-        additional arguments and one functor per PDE term the solver has,
-        in the order flux, nonconservativeProduct, volumetricSource,
-        maxEigenvalue (see __create_kernels()). Each functor forwards to
-        the solver instance.
-
-        If PDE terms are registered both with and without state, the
-        generated code asks cellCanUseStatelessPDETerms() before it invokes
-        the kernel, and hands over the stateless variants if it returns
-        true. This logic is a copy of the one of exahype2.api.fv, as rkfd4
-        does not depend on the Finite Volume package.
-
-        @param function_name: str
-          Unqualified name of the kernel.
-
-        @param additional_arguments: [str]
-          C++ expressions passed after patchData.
-
-        """
-        available_terms = [
-            "flux",
-            "nonconservativeProduct",
-            "volumetricSource",
-            "maxEigenvalue",
-        ]
-
-        # Variants per term the kernel takes: {name: {stateless: PDETerm}}
-        variants = {}
-        for application_term in self._solver.pde_terms:
-            if application_term.NAME in available_terms:
-                variants.setdefault(application_term.NAME, {})[
-                    application_term.stateless
-                ] = application_term
-
-        terms_with_both_variants = [
-            name for name in variants if len(variants[name]) == 2
-        ]
-        terms_without_stateless_variant = [
-            name for name in variants if True not in variants[name]
-        ]
-        if terms_with_both_variants and terms_without_stateless_variant:
-            raise Exception(
-                f"Solver {self._solver.name}: the PDE terms {terms_with_both_variants} are "
-                f"registered both with and without state. In this case, the generated code "
-                f"asks cellCanUseStatelessPDETerms() per cell before it invokes the kernel: "
-                f"if it returns true, the kernel is called with the stateless variants of all "
-                f"PDE terms, otherwise with the variants with state. However, the PDE terms "
-                f"{terms_without_stateless_variant} have no stateless variant, so a kernel "
-                f"call would mix stateless and stateful routines. Either add stateless "
-                f"variants of {terms_without_stateless_variant}, or register "
-                f"{terms_with_both_variants} only once."
-            )
-
-        def kernel_call(stateless: bool) -> str:
-            arguments = ["patchData"] + list(additional_arguments)
-            for term in available_terms:
-                if term not in variants:
-                    continue
-                # A term registered only once is used in either case
-                application_term = variants[term].get(
-                    stateless, next(iter(variants[term].values()))
-                )
-                # Commas inside template brackets, e.g. Vector<Dimensions, double>,
-                # do not separate parameters
-                term_arguments = forwarding_arguments(
-                    application_term.SIGNATURE, self._solver
-                )
-                # Stateless terms are static and take a dummy tag (@see PDETerm)
-                if application_term.stateless:
-                    term_arguments.append("::exahype2::Solver::Offloadable::Yes")
-                arguments.append(
-                    f"""
-    [&](
-        {application_term.SIGNATURE}
-    )->void {{
-        repositories::{self._solver.get_name_of_global_instance()}.{application_term.name}({", ".join(term_arguments)});
-    }}"""
-                )
-            return f"""::{"::".join(self.kernel_namespace)}::{function_name}<
-    {self.patch_size},
-    {self.HALO_SIZE},
-    {self._solver.unknowns},
-    {self._solver.number_of_auxiliary_variables}
->(
-    {",".join(arguments)}
-);"""
-
-        if not terms_with_both_variants:
-            return kernel_call(stateless=False)
-        return f"""if (repositories::{self._solver.get_name_of_global_instance()}.cellCanUseStatelessPDETerms(
-    patchData.cellCentre[0],
-    patchData.cellSize[0],
-    patchData.t[0],
-    patchData.dt[0]
-)) {{
-{kernel_call(stateless=True)}
-}} else {{
-{kernel_call(stateless=False)}
-}}"""
-
     def create_default_mesh_adaptation(self) -> Solver.MeshAdaptation:
         """!
 
@@ -971,7 +826,7 @@ Patch overlap data
             additional_includes=self._solver._get_default_includes()
             + self._solver.user_solver_includes,
         )
-
+    
     def construct_output(
         self, exahype2_project, peano_project, time_step, add_global_tasks=True
     ):
@@ -995,7 +850,8 @@ Patch overlap data
         task holds one action set (@ref peano4.api.taskgraph.compiler.FuseSteps).
         Where the scheme needs several action sets in a row, it hence creates
         a chain of tasks. If several solvers share a task graph, their chains
-        overlap.
+        overlap. The exception is the projection onto the faces, whose action
+        sets have to share one mesh traversal.
 
         - {SolverName}_Disable load balancing: switches the load balancing
           off throughout the time step. Added last by
@@ -1032,22 +888,16 @@ Patch overlap data
           eigenvalue of the new solution. Exists after the last stage for
           adaptive time stepping only.
         - {SolverName}_Project stage k+1 onto faces, or {SolverName}_Project
-          solution onto faces after the last stage: projects the outcome of
-          the linear combination onto the faces and restricts the hanging
-          faces onto the coarse faces.
-        - {SolverName}_Roll over stage k+1 faces, or {SolverName}_Roll over
-          solution faces. The projection (with the restriction) and the roll over
-          share the update patch, which is temporary, i.e. they rely on the
-          task graph compiler to fuse them into one mesh traversal. Only
-          the roll over writes the face data of the current time step, but
-          the projection declares it, and the roll over declares it as
-          temporary. If the roll over declared it, the projection would not conflict with the reconstruction, which reads
-          the faces. The compiler would then fuse them into the traversal of
-          the previous stage, and only the roll over would start a new
-          traversal. The update patch does not survive such a split, and the
-          roll over reads uninitialised data (observed as NaNs in the next
-          stage's input). The fused traversal merges the qualifiers back into
-          the one of the projection.
+          solution onto faces after the last stage
+          (PROJECTION_TASK_NAME): projects the outcome of the linear
+          combination onto the faces, restricts the hanging faces onto the
+          coarse faces and rolls the face data over. The roll over is part
+          of the task, as it copies the update patch, which is temporary,
+          i.e. lives within one mesh traversal only
+          (see adrs/0004-roll-over-is-part-of-the-projection.md). The task
+          declares that it writes the face data of the current time step.
+          The reconstruction reads these faces, so the compiler does not
+          fuse the task into the traversal of the reconstruction.
 
         After the last stage, {SolverName}_Compute time step size determines
         the time step size of the next time step and advances the solver's
@@ -1104,16 +954,8 @@ Patch overlap data
         self.__add_data_to_repository(peano_project)
 
         self.kernel_namespace = peano_project.namespace
-        # Construct the calls first, as they validate the PDE terms' variants
-        self._solver.compute_kernel_call = self.__construct_kernel_call(
-            self.right_hand_side_kernel_name, []
-        )
-        if self.has_adaptive_time_step_size:
-            self.max_eigenvalue_kernel_call = self.__construct_kernel_call(
-                self.max_eigenvalue_kernel_name, []
-            )
-        self.__create_kernels(peano_project.directory)
-
+        self._generator.construct_output(exahype2_project, peano_project, time_step, add_global_tasks)
+        
         cell_guard = self._solver.grid_selector.createCellGuard()
         face_guard = self._solver.grid_selector.createFaceGuard()
         includes = (
@@ -1143,7 +985,8 @@ Patch overlap data
 
             ## Reconstruct the stage's input with its halo
             reconstruction_task = peano4.api.taskgraph.Task(
-                name=f"{name}_Reconstruct stage {stage}", entity=Entity.CELL
+                name=f"{name}_{self.RECONSTRUCTION_TASK_NAME} stage {stage}",
+                entity=Entity.CELL,
             )
             time_step.add_task(reconstruction_task)
             if previous_stage_task is not None:
@@ -1319,11 +1162,8 @@ Patch overlap data
 
             ## Project the outcome onto the faces, restrict it on hanging faces and
             ## roll the faces over. After the last stage, we determine the maximum
-            ## eigenvalue of the new solution right after the projection, i.e. in
-            ## parallel to the roll over (see adrs/0002-eigenvalue-follows-projection.md
-            ## for why not in parallel to the projection). All tasks share the
-            ## update patch, which is temporary, i.e. they rely on the task graph
-            ## compiler to fuse them into one mesh traversal.
+            ## eigenvalue of the new solution once this task has finished
+            ## (see adrs/0002-eigenvalue-follows-projection.md).
             eigenvalue_task = None
             if is_last_stage and self.has_adaptive_time_step_size:
                 eigenvalue_task = peano4.api.taskgraph.Task(
@@ -1351,9 +1191,7 @@ Patch overlap data
                 time_step.add_task(reduction_task)
 
             projection_task = peano4.api.taskgraph.Task(
-                name=f"{name}_Project {suffix} onto faces"
-                if not is_last_stage
-                else f"{name}_Project solution onto faces",
+                name=f"{name}_{self.PROJECTION_TASK_NAME.format(suffix)}",
                 entity=Entity.CELL,
             )
             projection_task.add_dependency(combination_task)
@@ -1361,7 +1199,7 @@ Patch overlap data
             projection_task.use_face(
                 self._solver._patch_overlap_update, Access.TEMPORARY
             )
-            ## See construct_output() for why the projection declares these faces
+            ## The roll over writes these faces
             projection_task.use_face(
                 self._solver._patch_overlap_current_time_step,
                 get_access_to_persistent_face_data(
@@ -1387,22 +1225,17 @@ Patch overlap data
             if eigenvalue_task is not None:
                 eigenvalue_task.add_dependency(projection_task)
 
-            # Sommerfeld boundary conditions advance the ghost grid cells
-            # within the roll over, from the time stamp of this stage to the
-            # one of the next stage (@ref exahype2.api.blockstructured.BoundaryConditions)
+            ## The roll over is part of the projection: The update of the face
+            ## data is temporary, i.e. it lives within one mesh traversal only
+            ## (see adrs/0004-roll-over-is-part-of-the-projection.md). It
+            ## follows the restriction, as it has to copy the restricted data.
+            ## Sommerfeld boundary conditions advance the ghost grid cells
+            ## within the roll over, from the time stamp of this stage to the
+            ## one of the next stage (@ref exahype2.api.blockstructured.BoundaryConditions)
             next_relative_time_step_size = (
                 1.0 if is_last_stage else relative_time_step_sizes[stage + 1]
             )
-            roll_over_task = peano4.api.taskgraph.Task(
-                name=f"{name}_Roll over {suffix} faces", entity=Entity.CELL
-            )
-            roll_over_task.use_face(
-                self._solver._patch_overlap_update, Access.TEMPORARY
-            )
-            roll_over_task.use_face(
-                self._solver._patch_overlap_current_time_step, Access.TEMPORARY
-            )
-            roll_over_task.add_action_set(
+            projection_task.add_action_set(
                 RollOverUpdatedFaceWithSommerfeldBoundaryConditions.create_roll_over(
                     self._solver,
                     exahype2_project,
@@ -1414,9 +1247,7 @@ Patch overlap data
                     ),
                 )
             )
-            roll_over_task.add_dependency(projection_task)
-            time_step.add_task(roll_over_task)
-            previous_stage_task = roll_over_task
+            previous_stage_task = projection_task
 
         ## Determine the next time step size and advance the time stamp. The task
         ## acts at the end of the time step only, i.e. it needs no traversal
@@ -1453,14 +1284,373 @@ Patch overlap data
             self.wrap_task_graph_in_load_balancing_and_amr_tasks(time_step)
 
         if peano4.api.Logger().is_visualisation:
-            time_step.visualise(
-                title="Time stepping task graph for {}{}".format(
-                    name, self._solver.task_graph_title_suffix
-                )
-            )
+            time_step.visualise(title="Time stepping task graph for {}".format(name))
         if peano4.api.Logger().is_text:
-            time_step.log_as_text(
-                title="Time stepping task graph for {}{}".format(
-                    name, self._solver.task_graph_title_suffix
-                )
+            time_step.log_as_text(title="Time stepping task graph for {}".format(name))
+
+class CentralDifferencesWithRungeKuttaGenerator(Solver.NumericalScheme.NumericalSchemeGenerator):
+    def _initial_conditions_configurations(self) -> list[KernelConfiguration]:
+        """!
+
+        The versions of the initial condition kernel which are to be generated
+
+        The routine has to be called during the code generation, not before:
+        users may add PDE terms to a solver after they have created its
+        numerical scheme, and may alter the kernel configurations. The grid
+        construction calls the kernel in any case, i.e. a term which the
+        routine does not see yields code which does not compile.
+
+        @return list[KernelConfiguration]
+            One configuration per InitPointWisely term of the solver.
+
+        """
+        result = []
+        accelerator_enabled = any([target == Target.Accelerator for (target, _,_,_,_) in self._configurations])
+        cpu_variant_generated = False
+
+        for pde_term in self._solver.pde_terms:
+            if isinstance(pde_term, InitPointWisely):
+                if pde_term.stateless and accelerator_enabled:
+                    result.append((Target.Accelerator, True, OutputLanguage.CPP, MemoryLayout.AoS_AllFlattened, []))
+                elif cpu_variant_generated == False:
+                    cpu_variant_generated = True
+                    result.append((Target.Serial, False, OutputLanguage.CPP, MemoryLayout.AoS_AllFlattened, []))
+        return result
+
+    def construct_output(self, exahype2_project, peano_project, time_step, add_global_tasks=True):
+        # Construct the calls first, as they validate the PDE terms' variants
+        self._solver.compute_kernel_call = self.__construct_kernel_calls()[0]
+        if self._solver.numerical_scheme.has_adaptive_time_step_size:
+            self._solver.numerical_scheme.max_eigenvalue_kernel_call = self.__construct_kernel_call(Target.Serial,
+                self._configurations[0][1],
+                OutputLanguage.CPP,
+                MemoryLayout.AoS_AllNested,
+                function_name=self._solver.numerical_scheme.max_eigenvalue_kernel_function_name
             )
+        self.__create_kernels(exahype2_project, peano_project)
+        InitialConditionsGenerator(self._solver, self._initial_conditions_configurations()).construct_output(
+            exahype2_project, peano_project, time_step, add_global_tasks
+        )
+
+    def __create_kernels(self, exahype2_project, peano4_project):
+        """!
+
+        Translate the DSLHyPE kernels into C++
+
+        The kernels end up in the kernels/ subdirectory of output_directory:
+
+        - {SolverName}_fd4_2d.h/.cpph and {SolverName}_fd4_3d.h/.cpph hold
+            the right-hand side (@ref exahype2.api.rkfd4.FD4Kernels).
+        - {SolverName}_fd4_eigenvalue_2d.h/.cpph and
+            {SolverName}_fd4_eigenvalue_3d.h/.cpph hold the maximum
+            eigenvalue over a patch. They exist only with adaptive time step
+            sizes.
+        - {SolverName}_fd4.h includes the variants for the dimension the
+            code is compiled for.
+        - rungekutta_linear_combination.h/.cpph holds the linear combination
+            of the Runge-Kutta estimates (@ref
+            exahype2.api.rungekutta.LinearCombination).
+
+        Calling this function is delayed until all PDE term information is
+        provided, as the kernels contain only the PDE terms the solver has.
+
+        """
+        dimensions = exahype2_project._dimensions
+        external_variables = {
+            dslhype.Argument(dslhype.Name("NC"), dslhype.TInteger()): self._solver.numerical_scheme.patch_size,
+            dslhype.Argument(dslhype.Name("H"), dslhype.TInteger()): self._solver.numerical_scheme.overlap,
+            dslhype.Argument(
+                dslhype.Name("NumberOfUnknowns"), dslhype.TInteger()
+            ) : self._solver.unknowns,
+            dslhype.Argument(
+                dslhype.Name("NumberOfAuxiliaryVariables"), dslhype.TInteger()
+            ): self._solver.number_of_auxiliary_variables,
+        }
+        function_map = {
+            dslhype.Name("volumetricSource"): dslhype.TFunction("const ::exahype2::fv::rusanov::VolumetricSourceFunctor&", OrderedDict({
+                dslhype.Name("Q"): dslhype.TArray(dslhype.TFloat(), 1), 
+                dslhype.Name("x"): dslhype.TVector(dslhype.TFloat(), dimensions), 
+                dslhype.Name("t"): dslhype.TFloat(), 
+                dslhype.Name("F"): dslhype.TArray(dslhype.TFloat(), 1)})),
+            dslhype.Name("flux"): dslhype.TFunction("const ::exahype2::fv::rusanov::FluxFunctor&", OrderedDict({
+                dslhype.Name("Q"): dslhype.TArray(dslhype.TFloat(), 1), 
+                dslhype.Name("x"): dslhype.TVector(dslhype.TFloat(), dimensions), 
+                dslhype.Name("normal"): dslhype.TInteger(), 
+                dslhype.Name("F"): dslhype.TArray(dslhype.TFloat(), 1)})),
+            dslhype.Name("nonconservativeProduct"): dslhype.TFunction("const ::exahype2::fv::rusanov::NonconservativeProductFunctor&", OrderedDict({
+                dslhype.Name("Q"): dslhype.TArray(dslhype.TFloat(), 1), 
+                dslhype.Name("deltaQ"): dslhype.TArray(dslhype.TFloat(), 1), 
+                dslhype.Name("x"): dslhype.TVector(dslhype.TFloat(), dimensions), 
+                dslhype.Name("h"): dslhype.TVector(dslhype.TFloat(), dimensions), 
+                dslhype.Name("t"): dslhype.TFloat(), 
+                dslhype.Name("dt"): dslhype.TFloat(), 
+                dslhype.Name("normal"): dslhype.TInteger(), 
+                dslhype.Name("BTimesDeltaQ"): dslhype.TArray(dslhype.TFloat(), 1)})),
+            dslhype.Name("maxEigenvalue"): dslhype.TFunction("const ::exahype2::fv::rusanov::MaxEigenvalueFunctor&", OrderedDict({
+                dslhype.Name("Q"): dslhype.TArray(dslhype.TFloat(), 1), 
+                dslhype.Name("x"): dslhype.TVector(dslhype.TFloat(), dimensions), 
+                dslhype.Name("normal"): dslhype.TInteger(), 
+                dslhype.Name("E"): dslhype.TArray(dslhype.TFloat(), 1)}))
+        }
+
+        required_includes = f"""
+#include "Abstract{self._solver.name}.h"
+#include "repositories/SolverRepository.h"
+#include "exahype2/Solver.h"
+#include "exahype2/CellData.h"
+#include "exahype2/VolumeIndex.h"
+#include "exahype2/fv/PatchUtils.h"
+#include "exahype2/fv/rusanov/Functors.h"
+#include "peano4/utils/Loop.h"
+#include "tarch/timing/Measurement.h"
+#include "tarch/timing/Watch.h"
+"""
+        
+        if dimensions == 2:
+            right_hand_side_kernel = FD4Kernels.rightHandSideWithFD42D
+            max_eigenvalue_kernel = FD4Kernels.maxEigenvalueOverPatch2D
+        else:
+            right_hand_side_kernel = FD4Kernels.rightHandSideWithFD43D
+            max_eigenvalue_kernel = FD4Kernels.maxEigenvalueOverPatch3D
+
+        ## With auxiliary derivatives, DSLHyPE translates the source of the
+        ## right-hand side with the compact second derivatives inserted
+        if self._solver.numerical_scheme.auxiliary_derivatives is not None:
+            right_hand_side_kernel = CompactSecondDerivatives.right_hand_side_source(
+                right_hand_side_kernel, self._solver.numerical_scheme.auxiliary_derivatives, dimensions
+            )
+
+        kernels = [(right_hand_side_kernel, f"_fd4_{dimensions}d", self._solver.numerical_scheme.right_hand_side_kernel_name)]
+        if self._solver.numerical_scheme.has_adaptive_time_step_size:
+            kernels.append(
+                (
+                    max_eigenvalue_kernel,
+                    f"_fd4_eigenvalue_{dimensions}d",
+                    self._solver.numerical_scheme.max_eigenvalue_kernel_name,
+                ))
+        output_directory = peano4_project.directory
+        temporary_output_directory = peano4_project.temporary_directory
+
+        stateless_kernel_generated=False
+        non_stateless_kernel_generated=False
+        mlir_kernel_generated=False
+        for (_, stateless, language, _, _) in self._configurations:
+            if stateless:
+                stateless_kernel_generated = True
+            else:
+                non_stateless_kernel_generated = True
+            if language == OutputLanguage.MLIR:
+                mlir_kernel_generated = True
+        
+        temporary_kernels_directory = os.path.join(temporary_output_directory, "kernels")
+        kernels_directory = "kernels"
+        os.makedirs(temporary_kernels_directory, exist_ok=True)
+        for (_, file_suffix, _) in kernels:
+            file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}{file_suffix}.h"), "w")
+            file.write(f"""#pragma once
+{required_includes}\n""")
+            file.close()
+        
+        if stateless_kernel_generated:
+            for (_, file_suffix, _) in kernels:
+                file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}{file_suffix}.cpph"), "w")
+                file.write(f"""#include "{self._solver.name}{file_suffix}.h"\n""")
+                file.close()
+        
+        if non_stateless_kernel_generated or mlir_kernel_generated:
+            for (_, file_suffix, _) in kernels:
+                file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}{file_suffix}.cpp"), "w")
+                file.write(f"""#include "{self._solver.name}{file_suffix}.h"\n""")
+                file.close()
+
+        if mlir_kernel_generated and stateless_kernel_generated:
+            dslhype.generate_mlir_function_call_bridges(
+                solver=self._solver,
+                function_map=function_map,
+                pde_terms=self._solver.pde_terms,
+                stateless=True,
+                output_file_name=f"{self._solver.name}_fd4_{dimensions}d",
+                output_directory=temporary_output_directory,)
+
+        if mlir_kernel_generated and non_stateless_kernel_generated:
+            dslhype.generate_mlir_function_call_bridges(
+                solver=self._solver,
+                function_map=function_map,
+                pde_terms=self._solver.pde_terms,
+                stateless=False,
+                output_file_name=f"{self._solver.name}_fd4_{dimensions}d",
+                output_directory=temporary_output_directory,)
+              
+        for (function, file_suffix, function_name) in kernels:
+            if function_name != self._solver.numerical_scheme.right_hand_side_kernel_name:
+                configurations = [(Target.Serial, self._configurations[0][1], OutputLanguage.CPP, MemoryLayout.AoS_AllNested, [])]
+            else:
+                configurations = self._configurations
+            for (target, stateless, language, memory_layout, _) in configurations:
+                cell_data_type = dslhype.construct_cell_data_type(dimensions, target, language, memory_layout)
+                dslhype.translate_dslhype_function(
+                    solver=self._solver,
+                    function=function,
+                    function_arguments=[dslhype.Argument(dslhype.Name("patchData"), cell_data_type)],
+                    dimensions=dimensions,
+                    function_map=function_map,
+                    external_variables=external_variables,
+                    pde_terms=self._solver.pde_terms,
+                    output_file_name=f"{self._solver.name}{file_suffix}",
+                    target=target,
+                    stateless=stateless,
+                    memory_layout=memory_layout,
+                    function_name=function_name,
+                    output_language=language,
+                    output_directory=temporary_output_directory,
+                )
+
+        if stateless_kernel_generated:
+            for _, file_suffix, _ in kernels:
+                include_implementation_into_header(
+                    os.path.join(temporary_output_directory, "kernels"),
+                    f"{self._solver.name}{file_suffix}",
+                )
+
+        includes_2d = "\n".join(
+            f'    #include "{self._solver.name}{file_suffix}.h"'
+            for _, file_suffix, _ in kernels
+            if file_suffix.endswith("2d")
+        )
+        includes_3d = "\n".join(
+            f'    #include "{self._solver.name}{file_suffix}.h"'
+            for _, file_suffix, _ in kernels
+            if file_suffix.endswith("3d")
+        )
+        with open(
+            os.path.join(
+                temporary_output_directory, "kernels", f"{self._solver.name}_fd4.h"
+            ),
+            "w",
+        ) as file:
+            file.write(
+                f"""#pragma once
+#if Dimensions == 2
+{includes_2d}
+#else
+{includes_3d}
+#endif
+"""
+            )
+
+        for _, file_suffix, _ in kernels:
+            peano4_project.output.makefile.add_h_file(os.path.join(kernels_directory, f"{self._solver.name}{file_suffix}.h"))
+            if stateless_kernel_generated:
+                peano4_project.output.makefile.add_h_file(os.path.join(kernels_directory, f"{self._solver.name}{file_suffix}.cpph"))
+            if non_stateless_kernel_generated or mlir_kernel_generated:
+                peano4_project.output.makefile.add_cpp_file(os.path.join(kernels_directory, f"{self._solver.name}{file_suffix}.cpp"), generated=True)
+
+        for (target, stateless, language, memory_layout, passes) in self._configurations:
+            if language == OutputLanguage.MLIR:
+                include_pass_used = False
+                for optional_pass in passes:
+                    if isinstance(optional_pass, IncludeMLIRFunctions):
+                        peano4_project.output.makefile.add_mlir_file(os.path.join(kernels_directory, f"{self._solver.name}_fd4_{dimensions}d_{memory_layout.name.lower()}_{target.name.lower()}.mlir"), dslhype.construct_mlir_pipeline(target, passes), optional_pass.input_file)
+                        peano4_project.output.makefile.add_mlir_file(os.path.join(kernels_directory, f"{self._solver.name}_fd4_eigenvalue_{dimensions}d_{memory_layout.name.lower()}_{target.name.lower()}.mlir"), dslhype.construct_mlir_pipeline(target, passes), optional_pass.input_file)
+                        include_pass_used = True
+                        break
+                if not include_pass_used:
+                    peano4_project.output.makefile.add_mlir_file(os.path.join(kernels_directory, f"{self._solver.name}_fd4_{dimensions}d_{memory_layout.name.lower()}_{target.name.lower()}.mlir"), dslhype.construct_mlir_pipeline(target, passes))
+                    peano4_project.output.makefile.add_mlir_file(os.path.join(kernels_directory, f"{self._solver.name}_fd4_eigenvalue_{dimensions}d_{memory_layout.name.lower()}_{target.name.lower()}.mlir"), dslhype.construct_mlir_pipeline(target, passes))
+
+        generate_linear_combination_kernel(self._solver.numerical_scheme.kernel_namespace, output_directory)
+
+    def __construct_kernel_calls(self):
+        kernel_calls = []
+        for (target, stateless, language, memory_layout, _) in self._configurations:
+            kernel_calls.append(self.__construct_kernel_call(target, stateless, language, memory_layout))
+        return kernel_calls
+    
+    def __construct_kernel_call(self, target: Target, stateless: bool, language: OutputLanguage, memory_layout: MemoryLayout, function_name: str = None):
+        """!
+
+        This function constructs the calls to the compute kernels based on the
+        application PDE terms and the version chosen.
+
+        @param function_name: str
+            Unqualified name of the kernel. Defaults to the time step kernel.
+
+        """
+        if function_name is None:
+            function_name = self._solver.numerical_scheme.kernel_function_name
+        # Same order as the functor parameters of the generated kernels (@see function_map)
+        available_terms = ["volumetricSource", "flux", "nonconservativeProduct", "maxEigenvalue"]
+
+        if stateless:
+            if language == OutputLanguage.CPP:
+            # Stateless kernels require stateless functions, which are defined in the abstract solver
+                return f"""::{"::".join(self._solver.numerical_scheme.kernel_namespace + dslhype.generate_namespace(language, target, memory_layout))}::{function_name}Stateless<
+        Abstract{self._solver.name}
+    >(
+        {"0," if target==Target.Accelerator else ""}
+        {"gpuPatchData" if target==Target.Accelerator else "patchData"}
+    );"""
+            else:
+                return f"""::{"::".join(self._solver.numerical_scheme.kernel_namespace + dslhype.generate_namespace(language, target, memory_layout))}::{function_name}Stateless
+    (
+        {"0," if target==Target.Accelerator else ""}
+        {"temporaryPatchData"}
+    );"""
+        else:
+            # Variants per term the kernel takes: {name: {stateless: PDETerm}}
+            variants = {}
+            for application_term in self._solver.pde_terms:
+                if application_term.NAME in available_terms:
+                    variants.setdefault(application_term.NAME, {})[application_term.stateless] = application_term
+
+            terms_with_both_variants = [name for name in variants if len(variants[name]) == 2]
+            terms_without_stateless_variant = [name for name in variants if True not in variants[name]]
+            if terms_with_both_variants and terms_without_stateless_variant:
+                raise Exception(
+                    f"Solver {self._solver.name}: the PDE terms {terms_with_both_variants} are "
+                    f"registered both with and without state. In this case, the generated code "
+                    f"asks cellCanUseStatelessPDETerms() per cell before it invokes the kernel: "
+                    f"if it returns true, the kernel is called with the stateless variants of all "
+                    f"PDE terms, otherwise with the variants with state. However, the PDE terms "
+                    f"{terms_without_stateless_variant} have no stateless variant, so a kernel "
+                    f"call would mix stateless and stateful routines. Either add stateless "
+                    f"variants of {terms_without_stateless_variant}, or register "
+                    f"{terms_with_both_variants} only once."
+                )
+
+            def kernel_call(stateless: bool) -> str:
+                pde_term_calls = []
+                for term in available_terms:
+                    if term not in variants:
+                        continue
+                    # A term registered only once is used in either case
+                    application_term = variants[term].get(stateless, next(iter(variants[term].values())))
+                    # Commas inside template brackets, e.g. Vector<Dimensions, double>,
+                    # do not separate parameters
+                    arguments = forwarding_arguments(application_term.SIGNATURE, self._solver)
+                    # Stateless terms are static and take a dummy tag (@see PDETerm)
+                    if application_term.stateless:
+                        arguments.append("::exahype2::Solver::Offloadable::Yes")
+                    pde_term_calls.append(f"""
+    [&](
+        {application_term.SIGNATURE}
+    )->void {{
+        repositories::{self._solver.get_name_of_global_instance()}.{application_term.name}({", ".join(arguments)});
+    }}""")
+                return f"""::{"::".join(self._solver.numerical_scheme.kernel_namespace + dslhype.generate_namespace(language, target, memory_layout))}::{function_name}(
+    patchData,
+{",\n".join(pde_term_calls)}
+);"""
+
+            if not terms_with_both_variants:
+                return kernel_call(stateless=False)
+            return f"""if (repositories::{self._solver.get_name_of_global_instance()}.cellCanUseStatelessPDETerms(
+    patchData.cellCentre[0],
+    patchData.cellSize[0],
+    patchData.t[0],
+    patchData.dt[0]
+)) {{
+{kernel_call(stateless=True)}
+}} else {{
+{kernel_call(stateless=False)}
+}}"""

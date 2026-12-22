@@ -11,7 +11,7 @@ Significant means actual text has changed.
 Fixing single typos or references does not mean significant.
 If a current merge request would already involve more than 10 files, then only focus on the 10 files that have already most of the changes.
 Ignore the others.
-Ensure that the formatter never changes more than 10 percent of a file by means of lines of code.
+Ensure that the formatter never changes more than 20 percent of a file by means of lines of code.
 
 
 
@@ -39,6 +39,19 @@ Search for some common flaws in lots of projects:
 4. Python strings that represent C++ code snippets should, where possible, not rely on naming conventions, but instead directly get the Python object that represents what a C++ code should couple to and ask this Python object what C++ names it will generate. The logic which names to pick sits within the emitting Python code, and all other places read from there rather than assuming certain names.
 5. All C++ docu is in the header files next to the method declaration.
 6. Minimise in-code documentation, both in Python and C++. Try to move descriptions into the method documentations.
+7. In native Peano/ExaHyPE data management (generated data classes, containers which observers instantiate, stacks, data exchange),
+   arrays of plain data come from Peano's memory pool. Flag `new[]`, `malloc()` or a `tarch::allocateMemory()` without
+   `tarch::memory::AllocationMode::Recycle` there, in C++ and in Python strings which emit C++. Flag pooled data which is released
+   without that mode as a bug. Do NOT flag compute kernels and the code which DSLs generate for them: they decide themselves how to
+   handle their memory. Details and exceptions are in the section "Memory allocation" of conventions.dox.
+
+8. Job scripts for batch systems (SLURM `.slurm`, `.slm`, `.sbatch`, ...) and similar machine-specific meta data
+   (module lists, queue names, accounts) do not belong into this repository. They live in repositories built on top of Peano.
+   Flag any such file, and any documentation that refers to one. See the section "Repository organisation" of conventions.dox.
+
+9. Python docstrings open with `"""!`. Every argument is documented as `@param name: type`, with the description indented
+   on the following lines. Sections are Markdown headings such as `## Arguments:`, never `Args:` and the like, and their names
+   are spelled out wherever possible. Details are in the section on Python of conventions.dox.
 
 If we find such flaws, report them to the user.
 

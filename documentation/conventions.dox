@@ -24,9 +24,14 @@ libraries.  This glue code is generated through the Python API.
 - **tests** Collection of small test cases that can be automised.
 - **benchmarks** Collection of benchmark scripts.
 - **tutorials** Holds all the tutorials.
-- **applications** Proper, real-world applications, i.e. bigger pieces of
-  code built on top of Peano or one of its extensions. Often, these features
-  are used in return by benchmarks and tutorials.
+
+Job scripts for batch systems (SLURM, PBS, LSF, ...), module lists, queue
+names, account IDs and similar machine- or site-specific meta data do not
+belong into this repository. They are tied to one cluster and one user, age
+within months and clutter the benchmarks. Keep them in a repository
+built on top of Peano and let that repository point to the benchmark or
+example it runs. The benchmarks here document which executable has to be
+run with which parameters, but not how a particular cluster submits it.
 
 
 Configuring Peano in Eclipse
@@ -115,6 +120,20 @@ def translate(graph, identifier):
 Please do not write `graph: peano4.api.taskgraph.Graph` without the
 `@param`: Doxygen then does not recognise the parameter description.
 
+Sections within a docstring are written as Markdown headings, such as
+`## Arguments:`, `## Returns:` or `## Notes:`. Do not use the plain
+`Args:` style: Doxygen does not render it as a section. Spell out the
+section names wherever possible, i.e. write `Arguments` rather than `Args`
+and `Parameters` rather than `Params`. The arguments follow their heading
+as `@param` statements:
+
+~~~~~~~~~~~~~~~~~~~~~~~
+  ## Arguments:
+
+  @param graph: peano4.api.taskgraph.Graph
+    The task graph to compile.
+~~~~~~~~~~~~~~~~~~~~~~~
+
 Cross-references to other parts of the code are written with `@ref`, never
 with `@see`, and use the fully qualified name of the target, so Doxygen can
 resolve them into links:
@@ -148,8 +167,20 @@ More info can be found in the FAQs below.
  - The header files have the extension .h and the implementation have the extension .cpp
  - Templates are also split into declaration (in header) and implementation. 
    The implementation file is included by the header, as templates have to be all in header, and their extension is .cpph.
+ - Avoid templates if the code can also be cleanly split into traditional functions.
+   Templates blow up compilation times and force everything into headers. Peano
+   builds its libraries separately per dimension, i.e. Dimensions is a compile-time
+   constant in every library: A routine which depends on the dimension is a plain
+   function with one signature, and the difference between 2d and 3d is hidden in
+   the .cpp file (``#if Dimensions==2 ... #elif Dimensions==3 ... #else #error``),
+   or it does not show up at all if loop macros such as dfor hide it. Do not
+   introduce a template parameter or a pair of ...2d/...3d functions for this.
+   Use templates where the type really varies and a function cannot express it
+   (e.g. functors, arithmetic types).
  - Long, self-explaining names (no acronyms)
  - One subdirectory per namespace
+ - Peano's data management allocates arrays from the memory pool, compute kernels
+   decide themselves, see @ref page_conventions_memory_allocation "below".
  
  The @ref page_documentation_home "documentation guidlines are hosted on a separate page". 
 
@@ -174,6 +205,60 @@ FAQs
 
 
 
+
+@anchor page_conventions_memory_allocation
+
+## Memory allocation
+
+The rules below cover the native C++ code of Peano and its extensions such as
+ExaHyPE, including the C++ which the Python API generates for the data management.
+They distinguish two kinds of code.
+
+__Data management__ creates, copies, moves and destroys the data of grid entities:
+the generated data classes, containers which the generated observers instantiate
+(such as exahype2::CellData), the stacks and the data exchange. Arrays of plain data
+which it allocates at runtime come from Peano's memory pool
+tarch::memory::MemoryManager. Pick the pool through the flag of
+tarch::allocateMemory(), and release the data with the same flag:
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+double* data = tarch::allocateMemory<double>(
+  count, tarch::MemoryLocation::Heap,
+  tarch::accelerator::Device::HostDevice,
+  tarch::memory::AllocationMode::Recycle
+);
+...
+tarch::freeMemory(
+  data, tarch::MemoryLocation::Heap,
+  tarch::accelerator::Device::HostDevice,
+  tarch::memory::AllocationMode::Recycle
+);
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+__Compute kernels__ (patch and DG kernels, Riemann solvers, reconstruction,
+interpolation and restriction, linear algebra, and what the DSLs generate for them)
+decide themselves how they handle their memory. Without a flag,
+tarch::allocateMemory() allocates through the system. The host kernels which
+Peano's DSLs generate have decided to use the pool for their temporaries.
+
+ - A pointer is released with the mode of its allocation. Releasing pooled data
+   through `delete[]`, `std::free()` or tarch::freeMemory() without the flag corrupts
+   the pool. A smart pointer needs a deleter which passes the flag. The class which
+   allocates pooled data also releases it.
+ - tarch::allocateMemory() returns raw memory. It calls no constructors, and
+   tarch::freeMemory() calls no destructors. Element types which need either
+   keep `new`.
+ - Single objects, standard containers, one-off setup code and memory of third-party
+   libraries are not covered.
+ - The pool serves tarch::MemoryLocation::Heap only. Device memory comes from
+   tarch::accelerator::GPUMemoryManager.
+ - The pool keeps blocks by their exact size. Check
+   tarch::memory::MemoryManager::getAllocatedMemory() if the size of your
+   arrays changes from call to call.
+
+We follow these rules in new code and in code which we change for another reason.
+The reasons are recorded in the architecture decision records in
+`src/tarch/memory/adrs`.
 
 
 Python

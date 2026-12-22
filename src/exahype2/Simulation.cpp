@@ -138,6 +138,13 @@ void exahype2::runSimulation(
           report
         );
 
+        if (::toolbox::loadbalancing::LoadBalancingService::getInstance()
+              .hasLoadBalancing()) {
+          ::toolbox::loadbalancing::LoadBalancingService::getInstance()
+            .getLoadBalancing()
+            ->finishMeshConstruction();
+        }
+
         double maxTimeStepSize               = 1.0;
         int    numberOfStagnatingTimeSteps   = 0;
         bool   timeStampsHaveStagnated       = false;
@@ -166,6 +173,9 @@ void exahype2::runSimulation(
             haveJustWrittenSnapshot      = false;
             const double oldMinTimeStamp = getMinTimeStamp();
             const double oldMaxTimeStamp = getMaxTimeStamp();
+            // The time step size the step is going to use. The end of the step
+            // replaces it by the one of the subsequent step.
+            const double timeStepSizeOfThisStep = getMaxTimeStepSize();
             runStep(
               timeStep,
               setupSimulation,
@@ -174,6 +184,13 @@ void exahype2::runSimulation(
               meshAdaptation,
               report
             );
+            // A step with a time step size of zero does not advance the
+            // solution, i.e. its refine and erase requests must not change the
+            // mesh (@ref exahype2::runSimulation())
+            if (timeStepSizeOfThisStep <= 0.0) {
+              ::exahype2::RefinementControlService::getInstance().eraseAllEvents();
+            }
+
             // Read before the mesh adaptation, which might reset the time
             // step size to zero
             maxTimeStepSize = getMaxTimeStepSize();

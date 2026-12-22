@@ -40,7 +40,7 @@ namespace exagrype {
     /**
      * Single Schwarzschild black hole at the origin
      *
-     * Fills the 59 unknowns of the first-order CCZ4 formulation at point x
+     * Fills the 58 unknowns of the first-order CCZ4 formulation at point x
      * with the TwoPunctures initial data of one non-spinning black hole
      * at rest. The puncture sits at the coordinate origin.
      *
@@ -61,7 +61,7 @@ namespace exagrype {
      * evaluate the routine once per degree of freedom only, i.e. at
      * startup.
      *
-     * @param Q    Output: the 59 CCZ4 unknowns at x.
+     * @param Q    Output: the 58 CCZ4 unknowns at x.
      * @param x    Position. It should not coincide with the puncture, i.e.
      *             with the origin, where the data is singular.
      * @param t    Time stamp. Ignored, as the data is static initial data.
@@ -73,6 +73,57 @@ namespace exagrype {
       const tarch::la::Vector<Dimensions, double>& x,
       double                                       t,
       double                                       mass
+    );
+
+    /**
+     * Single black hole at the origin with linear momentum
+     *
+     * The same setup as singleBlackHole(), plus the Bowen-York momentum of
+     * the puncture (TwoPunctures' par_P_plus). The puncture then moves with a
+     * coordinate velocity of roughly momentum/mass. A vanishing momentum
+     * yields the data of singleBlackHole().
+     *
+     * @param mass     ADM mass of the black hole (TwoPunctures'
+     *                 target_M_plus).
+     * @param momentum Linear momentum of the black hole. All calls have to
+     *                 use the same mass and momentum, as the solution is
+     *                 computed only once.
+     */
+    void boostedBlackHole(
+      double* __restrict__ Q,
+      const tarch::la::Vector<Dimensions, double>& x,
+      double                                       t,
+      double                                       mass,
+      const tarch::la::Vector<3, double>&          momentum
+    );
+
+    /**
+     * Two black holes at (+-separation/2, 0, 0)
+     *
+     * TwoPunctures with fixed bare masses (give_bare_mass), par_b =
+     * separation/2 and no centre offset. Without momentum, this is
+     * Brill-Lindquist data. The puncture at +separation/2 gets the linear
+     * momentum momentum, the other one the opposite momentum.
+     *
+     * Like singleBlackHole(), the routine solves TwoPunctures' elliptic
+     * problem upon the first call only, so all calls have to use the same
+     * parameters.
+     *
+     * @param bareMassPlus  Bare mass of the puncture at +separation/2
+     *   (par_m_plus).
+     * @param bareMassMinus Bare mass of the puncture at -separation/2
+     *   (par_m_minus).
+     * @param separation    Coordinate distance of the two punctures.
+     * @param momentum      Linear momentum of the puncture at +separation/2.
+     */
+    void binaryBlackHole(
+      double* __restrict__ Q,
+      const tarch::la::Vector<Dimensions, double>& x,
+      double                                       t,
+      double                                       bareMassPlus,
+      double                                       bareMassMinus,
+      double                                       separation,
+      const tarch::la::Vector<3, double>&          momentum
     );
   } // namespace initialvalues
 } // namespace exagrype
