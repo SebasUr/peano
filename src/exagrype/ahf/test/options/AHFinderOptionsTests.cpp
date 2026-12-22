@@ -28,7 +28,7 @@ void TestDefaultsAndComposedTypes() {
   assert(options.lMax == 2);
   assert(options.interpolation.method
          == CartesianToSurfaceMethod::WeightedPolynomial);
-  assert(options.interpolation.route == SurfaceInterpolationRoute::Shell);
+  assert(options.interpolation.route == SurfaceInterpolationRoute::Direct);
   assert(options.solver.tolerance == SpectralNewtonOptions{}.tolerance);
 }
 

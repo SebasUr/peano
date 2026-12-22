@@ -71,7 +71,7 @@ void TestFirstAttemptStopsSearch() {
   assert(result.horizon->solver.converged);
 }
 
-void TestDefaultShellSearch() {
+void TestDefaultDirectSearch() {
   AHSearchOptions options;
   options.attempts = {{{0.0, 0.0, 0.0}, 1.3}};
   options.lMax = 0;
@@ -80,12 +80,13 @@ void TestDefaultShellSearch() {
     .numberOfNeighbours = 64,
     .polynomialDegree = 1
   };
-  assert(options.interpolation.route == SurfaceInterpolationRoute::Shell);
+  assert(options.interpolation.route == SurfaceInterpolationRoute::Direct);
   ProcedureTiming timing;
   options.interpolation.timing = &timing;
   const auto result = FindApparentHorizon(MakeGrid(), options);
   assert(result.converged && result.horizon && result.horizon->surfaceAvailable);
-  assert(timing.shellBuildSuccesses > 0 && timing.shellInterpolationCalls > 0);
+  assert(timing.interpolationCalls > 0);
+  assert(timing.shellBuildCalls == 0 && timing.shellInterpolationCalls == 0);
 }
 
 void TestRetryOrderingAndArbitraryCount() {
@@ -581,7 +582,7 @@ void TestPhysicalTargetOutput() {
 
 int main() {
   exahype2::ccz4::ahf::tests::TestFirstAttemptStopsSearch();
-  exahype2::ccz4::ahf::tests::TestDefaultShellSearch();
+  exahype2::ccz4::ahf::tests::TestDefaultDirectSearch();
   exahype2::ccz4::ahf::tests::TestRetryOrderingAndArbitraryCount();
   exahype2::ccz4::ahf::tests::TestAllAttemptsFail();
   exahype2::ccz4::ahf::tests::TestShellSearchRetriesAndMultiTarget();

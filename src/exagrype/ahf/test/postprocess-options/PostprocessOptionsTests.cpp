@@ -36,9 +36,9 @@ void TestDefaults() {
   assert(options.lMax == 4);
   assert(!options.supportRadius.has_value());
   assert(options.tolerance == 1.0e-8);
-  assert(options.interpolationRoute == SurfaceInterpolationRoute::Shell);
+  assert(options.interpolationRoute == SurfaceInterpolationRoute::Direct);
   assert(MakePostprocessSearchOptions(options, 0.25).interpolation.route
-         == SurfaceInterpolationRoute::Shell);
+         == SurfaceInterpolationRoute::Direct);
   assert(options.punctures.empty());
   assert((options.radiiPerMass == std::vector<double>{0.35, 0.5, 0.25}));
   assert(!options.help);

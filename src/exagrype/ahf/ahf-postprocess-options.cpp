@@ -286,7 +286,7 @@ std::string PostprocessUsage(const std::string& executable) {
     "                    --puncture\n"
     "  --support-radius  interpolation support; default three times the finest\n"
     "                    cell spacing\n"
-    "  --interpolation-route  dynamically extended shell (default) or direct\n"
+    "  --interpolation-route  direct (default) or dynamically extended shell\n"
     "  --shell-radial-points  uniform samples per ray; default 9, minimum 4\n"
     "  --shell-margin    relative margin for automatic shell bounds; default 0.25\n"
     "  --shell-inner-radius, --shell-outer-radius  optional explicit bounds\n"
