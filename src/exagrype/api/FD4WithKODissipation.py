@@ -7,6 +7,8 @@ from typing import List, Union
 import exahype2.api
 import exahype2.api.rkfd4
 
+import toolbox.blockstructured.api
+
 from .actionsets import AddKreissOligerDissipation
 
 
@@ -61,6 +63,8 @@ class FD4WithKODissipation(exahype2.api.rkfd4.CentralDifferencesWithRungeKutta):
         auxiliary_derivatives=None,
         min_volume_size: float = None,
         max_volume_size: float = None,
+        interpolation: toolbox.blockstructured.api.InterpolateHangingFaces.Scheme = toolbox.blockstructured.api.InterpolateHangingFaces.Scheme.Linear,
+        restriction: toolbox.blockstructured.api.RestrictHangingFaces.Scheme = toolbox.blockstructured.api.RestrictHangingFaces.Scheme.Averaging,
     ):
         """!
 
@@ -116,6 +120,15 @@ class FD4WithKODissipation(exahype2.api.rkfd4.CentralDifferencesWithRungeKutta):
         @param max_volume_size: float or None
           @see exahype2.api.rkfd4.CentralDifferencesWithRungeKutta.
 
+        @param interpolation: toolbox.blockstructured.api.InterpolateHangingFaces.Scheme
+          Only for adaptive meshes, @see
+          exahype2.api.rkfd4.CentralDifferencesWithRungeKutta.
+
+        @param restriction: toolbox.blockstructured.api.RestrictHangingFaces.Scheme
+          Only for adaptive meshes, @see
+          exahype2.api.rkfd4.CentralDifferencesWithRungeKutta. Injection
+          supports a halo of one grid cell only, i.e. not this scheme.
+
         """
         super().__init__(
             solver,
@@ -129,6 +142,8 @@ class FD4WithKODissipation(exahype2.api.rkfd4.CentralDifferencesWithRungeKutta):
             auxiliary_derivatives=auxiliary_derivatives,
             min_volume_size=min_volume_size,
             max_volume_size=max_volume_size,
+            interpolation=interpolation,
+            restriction=restriction,
         )
         if kreiss_oliger_sigma < 0.0:
             raise ValueError(
