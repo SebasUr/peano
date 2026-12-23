@@ -301,9 +301,26 @@ if(ENABLE_CCZ4_AHF_TESTS)
       target_link_libraries(${name} PRIVATE ExaGRyPEHorizonSearch)
     endforeach()
     add_test(NAME horizons-punctures-tests COMMAND horizons-punctures-tests)
-    add_test(NAME horizons-horizon-search-tests COMMAND horizons-horizon-search-tests)
-    # One ctest per tracking test, so that ctest --parallel runs them together
-    set(HORIZONS_TESTS horizons-punctures-tests horizons-horizon-search-tests)
+    # One ctest per search and tracking test, so that ctest --parallel runs them
+    # together and none of them reaches the time limit of the CI
+    set(HORIZONS_TESTS horizons-punctures-tests)
+    foreach(case IN ITEMS
+      brill-lindquist-binary common-horizon-ids
+      common-horizon-of-merged-black-hole
+      common-horizon-of-unresolved-light-black-hole common-horizon-recording
+      common-search-options common-surface-which-lost-area
+      covered-by-common-horizon horizons-of-unequal-masses
+      inner-common-surface-with-larger-area
+      larger-sphere-outside-common-surface margin-from-reference-point
+      merge-close-groups no-individual-next-to-the-other-puncture
+      outermost-common-surface ran-out-of-data region-without-data
+      replaces-planned-common-horizon requested-half-width
+      room-around-the-horizon schwarzschild-horizon sphere-inside-the-horizon
+      track-and-group unresolved-light-puncture)
+      add_test(NAME horizons-horizon-search-${case}-tests
+        COMMAND horizons-horizon-search-tests ${case})
+      list(APPEND HORIZONS_TESTS horizons-horizon-search-${case}-tests)
+    endforeach()
     foreach(case IN ITEMS circular-orbits degenerate drift head-on random-binaries three unequal)
       add_test(NAME horizons-tracking-${case}-tests COMMAND horizons-tracking-tests ${case})
       list(APPEND HORIZONS_TESTS horizons-tracking-${case}-tests)
